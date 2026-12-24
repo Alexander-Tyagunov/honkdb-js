@@ -41,6 +41,9 @@ Blue Pot 137.99
 White Desk 136.99
 ```
 
+**Never set the variable `NODE_DEBUG` where real tokens are in use.** Node.js can then write the headers of requests,
+and so a token, to the output of the program.
+
 ## Change a record
 
 `edit` reads the fields that you name, gives them to your function and saves what it returns. When another program

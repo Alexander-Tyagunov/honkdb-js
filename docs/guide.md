@@ -362,6 +362,8 @@ did you mean 'price'?
 - **A monitoring tool in the same process can see the header `Authorization`, and so the token.** Such tools listen to
   the HTTP requests of Node.js. Turn the recording of headers off for this client, and give it a token with the smallest
   role that is sufficient.
+- **Never set the variable `NODE_DEBUG` where real tokens are in use.** Node.js then writes details of its connections
+  to the output, and for the requests of many packages this includes the headers with the token.
 - **Your own variables still hold the token.** If you use an error tool that records local variables, turn that off for
   the code that creates the client.
 

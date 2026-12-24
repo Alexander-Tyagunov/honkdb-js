@@ -310,6 +310,15 @@ test("a slow DNS does not break the time limit", async (t) => {
 });
 
 test("SDK-06, 07: no log has the token or data, also with NODE_DEBUG", async (t) => {
+  // A usual request of Node.js shows its headers there. So this test would see the token.
+  const usual = `
+    import { request } from "node:http";
+    const headers = { Authorization: "Bearer " + process.env.JOB };
+    request({ host: "127.0.0.1", port: 1, headers }).on("error", () => {}).end();`;
+  const seen = await run("node", ["--input-type=module", "-e", usual], {
+    variables: { JOB: MARKER, NODE_DEBUG: "*" },
+  });
+  assert.ok(seen.stderr.includes(MARKER));
   const server = await falseServer(t, (_, count) => (count === 1 ? OK : null));
   const code = `
     import { Client } from "./src/index.js";
@@ -321,7 +330,7 @@ test("SDK-06, 07: no log has the token or data, also with NODE_DEBUG", async (t)
     client.query(data);`;
   const variables = {
     JOB: JSON.stringify({ url: server.url, token: MARKER }),
-    NODE_DEBUG: "net,tls,http,https,stream,timers,dns",
+    NODE_DEBUG: "*",
   };
   const parts = ["--trace-warnings", "--input-type=module", "-e", code];
   const done = await run("node", parts, { cwd: PACKAGE, variables });
