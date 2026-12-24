@@ -1,0 +1,350 @@
+// The way to the server: node:http with connections that this file opens and checks itself.
+
+import { Agent, request as startRequest } from "node:http";
+import { isIP, connect as connectPlain } from "node:net";
+import { connect as connectTls } from "node:tls";
+
+import { ConfigError, ConnectionFailed, LobsterError, ProtocolError } from "./errors.js";
+import { waitFor } from "./wait.js";
+
+// The server closes an idle connection after 10 s.
+const IDLE_TIME = 5000;
+const MAX_HEAD = 32 << 10;
+const MAX_EARLY = 4;
+// The headers of the contract, and those that a proxy for TLS adds.
+const USUAL = new Set([
+  "cache-control",
+  "connection",
+  "content-disposition",
+  "content-length",
+  "content-security-policy",
+  "content-type",
+  "date",
+  "deprecation",
+  "keep-alive",
+  "lobster-api-version",
+  "lobster-replayed",
+  "lobster-request-id",
+  "retry-after",
+  "server",
+  "strict-transport-security",
+  "sunset",
+  "via",
+  "www-authenticate",
+  "x-content-type-options",
+]);
+const KEEP_ALIVE = /^timeout=[0-9]{1,5}(?:, ?max=[0-9]{1,5})?$/i;
+const SINGLE = ["content-length", "transfer-encoding", "content-type", "content-encoding"];
+
+/** Only the code of a system error stays, because its text can have an address. */
+function codeOf(value) {
+  return /^[A-Z][A-Z0-9_]{1,63}$/.test(value) ? value : null;
+}
+
+function failed(error) {
+  if (error instanceof LobsterError) return error;
+  const code = codeOf(error?.code);
+  // The parser of Node.js uses these codes.
+  if (code?.startsWith("HPE_")) return wrong("this is not a valid answer of HTTP/1.1");
+  return new ConnectionFailed(null, { detail: code });
+}
+
+function certificateRefused(reason) {
+  return new ConnectionFailed("certificate_refused", { detail: codeOf(reason) });
+}
+
+function wrong(detail) {
+  return new ProtocolError(null, { detail });
+}
+
+/** Checks the name again, without the older rules for certificates that have no list of names. */
+function hasName(socket, host) {
+  const certificate = socket.getPeerX509Certificate();
+  if (!certificate) return false;
+  return isIP(host)
+    ? certificate.checkIP(host) !== undefined
+    : certificate.checkHost(host, { subject: "never" }) !== undefined;
+}
+
+/** Opens a connection. No byte of a request is sent before all checks are done. */
+function open({ isTls, host, address, port }, secureContext, time, done) {
+  const place = { host: address, port, noDelay: true };
+  const socket = isTls
+    ? connectTls({
+        ...place,
+        secureContext,
+        // Without this value, NODE_TLS_REJECT_UNAUTHORIZED could stop the checks.
+        rejectUnauthorized: true,
+        ALPNProtocols: ["http/1.1"],
+        servername: isIP(host) ? "" : host,
+      })
+    : connectPlain(place);
+  const onError = (error) => {
+    const reason = isTls && socket.authorizationError;
+    end(reason ? certificateRefused(String(reason.code ?? reason)) : failed(error));
+  };
+  const onClose = () => end(new ConnectionFailed(null, { detail: "ECONNRESET" }));
+  const timer = setTimeout(() => end(new ConnectionFailed("connect_timeout")), time);
+  let isOver = false;
+  function end(error) {
+    if (isOver) return;
+    isOver = true;
+    clearTimeout(timer);
+    if (error) {
+      // The two functions stay, because an error without one would end the program.
+      socket.destroy();
+      done(error);
+    } else {
+      socket.off("error", onError);
+      socket.off("close", onClose);
+      done(null, socket);
+    }
+  }
+  socket.on("error", onError);
+  socket.on("close", onClose);
+  socket.once(isTls ? "secureConnect" : "connect", () => {
+    if (isTls && !(socket.authorized && hasName(socket, host))) {
+      end(certificateRefused("ERR_TLS_CERT_ALTNAME_INVALID"));
+    } else if (!isTls && socket.remoteAddress !== address) {
+      end(new ConfigError("invalid_url", { detail: "http is only for this computer" }));
+    } else {
+      end(null);
+    }
+  });
+  return socket;
+}
+
+/** Nobody asked, so these bytes could become the answer to the next request. */
+function refuseData() {
+  this.destroy();
+}
+
+/** An agent of its own uses no proxy from the environment. Only the global one does. */
+class Connections extends Agent {
+  #endpoint;
+  #secureContext;
+  #connectTimeout;
+  #isClosed = false;
+
+  constructor(endpoint, secureContext, { maxConnections, connectTimeout }) {
+    super({ keepAlive: true, maxSockets: maxConnections, maxFreeSockets: maxConnections });
+    this.#endpoint = endpoint;
+    this.#secureContext = secureContext;
+    this.#connectTimeout = connectTimeout;
+  }
+
+  get isClosed() {
+    return this.#isClosed;
+  }
+
+  get idle() {
+    return Object.values(this.freeSockets).flat();
+  }
+
+  createConnection({ current }, done) {
+    current.socket = open(this.#endpoint, this.#secureContext, this.#connectTimeout, done);
+  }
+
+  keepSocketAlive(socket) {
+    if (this.#isClosed || socket.readableLength || !super.keepSocketAlive(socket)) return false;
+    socket.setTimeout(IDLE_TIME, refuseData);
+    socket.on("data", refuseData);
+    return true;
+  }
+
+  reuseSocket(socket, request) {
+    socket.setTimeout(0, refuseData);
+    socket.off("data", refuseData);
+    super.reuseSocket(socket, request);
+  }
+
+  close() {
+    this.#isClosed = true;
+    for (const socket of this.idle) socket.destroy();
+  }
+}
+
+/** Refuses an answer that two programs could read in two ways. */
+function checkHead(answer, response) {
+  const { headers } = answer;
+  const { rawHeaders } = response;
+  answer.status = response.statusCode;
+  const isKnown = answer.status >= 200 && answer.status <= 599;
+  if (response.httpVersion !== "1.1" || !isKnown) throw wrong("this is not an answer of HTTP/1.1");
+  for (let at = 0; at < rawHeaders.length; at += 2) {
+    const name = rawHeaders[at].toLowerCase();
+    if (SINGLE.includes(name) && headers.has(name)) {
+      throw wrong("the answer has a header two times");
+    }
+    headers.set(name, rawHeaders[at + 1]);
+  }
+  if ((headers.get("content-encoding") ?? "identity").toLowerCase() !== "identity") {
+    // The client never asks for compression, so a small answer cannot become a large one.
+    throw wrong("the answer is compressed");
+  }
+  if (answer.status === 204 || answer.status === 304) return;
+  const length = headers.get("content-length");
+  const coding = headers.get("transfer-encoding");
+  const isClear =
+    coding === undefined
+      ? /^[0-9]{1,15}$/.test(length ?? "")
+      : length === undefined && coding.toLowerCase() === "chunked";
+  if (!isClear) throw wrong("the length of the answer is not clear");
+  if (Number(length) > answer.maxBody) throw wrong("the answer is too large");
+}
+
+/** Is the head one that LobsterDB sends? After any other answer, the connection closes. */
+function isUsual({ headers }, { rawHeaders }) {
+  const isKeptOpen =
+    /^keep-alive$/i.test(headers.get("connection") ?? "keep-alive") &&
+    KEEP_ALIVE.test(headers.get("keep-alive") ?? "timeout=5");
+  return (
+    isKeptOpen &&
+    headers.get("lobster-api-version") === "1" &&
+    headers.has("content-length") &&
+    // No header came two times.
+    headers.size * 2 === rawHeaders.length &&
+    [...headers.keys()].every((name) => USUAL.has(name))
+  );
+}
+
+/** What the server sent. It has nothing of node:http in it, because errors and results use it. */
+export class Answer {
+  status = 0;
+  headers = new Map();
+  #body = Buffer.alloc(0);
+  #size = 0;
+
+  constructor(maxBody, maxValues) {
+    this.maxBody = maxBody;
+    this.maxValues = maxValues;
+  }
+
+  get body() {
+    return this.#body.subarray(0, this.#size);
+  }
+
+  add(part) {
+    const size = this.#size + part.length;
+    if (size > this.maxBody) throw wrong("the answer is too large");
+    if (size > this.#body.length) {
+      // One buffer that grows, because a list of very small parts needs far more memory.
+      const room = Math.min(Math.max(size, this.#body.length * 2, 4096), this.maxBody);
+      const body = Buffer.allocUnsafeSlow(room);
+      this.#body.copy(body, 0, 0, this.#size);
+      this.#body = body;
+    }
+    part.copy(this.#body, this.#size);
+    this.#size = size;
+  }
+}
+
+/**
+ * Reads a response into `answer`, and then calls `done(error, canReuse)`. `accept` runs before
+ * another request can get the connection.
+ */
+function read(response, answer, accept, done) {
+  checkHead(answer, response);
+  const isGood = isUsual(answer, response);
+  response.on("data", (part) => {
+    try {
+      answer.add(part);
+    } catch (error) {
+      done(error);
+    }
+  });
+  response.on("error", () => done(wrong("the answer is not complete")));
+  response.on("end", () => {
+    try {
+      if (response.rawTrailers.length) throw wrong("the answer has headers at its end");
+      done(null, accept(answer) && isGood);
+    } catch (error) {
+      done(error);
+    }
+  });
+}
+
+export class Transport {
+  #agent;
+
+  constructor(endpoint, secureContext, limits) {
+    this.#agent = new Connections(endpoint, secureContext, limits);
+  }
+
+  /** Closes the idle connections now, and the others after their answer. */
+  close() {
+    this.#agent.close();
+  }
+
+  /**
+   * Sends a request and fills `answer`. `headers()` returns the headers with the token. `sending`
+   * runs before the first byte goes out.
+   * `accept(answer)` looks at the complete answer. The connection stays open only if it returns
+   * `true`.
+   */
+  async exchange(signal, { method, path, headers, body }, answer, { sending, accept }) {
+    if (this.#agent.idle.length && !signal.aborted) {
+      // Bytes can wait in the system while the program does other work. Between two turns of
+      // `setImmediate`, Node.js reads them, and `refuseData` closes that connection.
+      await new Promise(setImmediate);
+      await new Promise(setImmediate);
+    }
+    if (this.#agent.isClosed) throw new ConfigError("client_closed");
+    await waitFor(signal, (resolve, reject) => {
+      let isOver = false;
+      let early = 0;
+      // Also after its answer has ended, because Node.js then keeps the socket for the next request
+      // and `request.destroy` does nothing.
+      // A connection keeps this object as long as it is open, so it has nothing of the request.
+      const current = { socket: null };
+      const request = startRequest({
+        agent: this.#agent,
+        method,
+        path,
+        headers: headers(),
+        // Without this value, a flag of Node.js could make the parser less strict.
+        insecureHTTPParser: false,
+        maxHeaderSize: MAX_HEAD,
+        setDefaultHeaders: false,
+        current,
+      });
+      const stop = () => {
+        isOver = true;
+        current.socket?.destroy();
+        request.destroy();
+      };
+      const done = (error, canReuse = false) => {
+        if (isOver) return;
+        // Without the last check, the rest of a request would become the next one.
+        if (error || !canReuse || early || !request.writableFinished) stop();
+        isOver = true;
+        if (error) reject(error);
+        else resolve();
+      };
+      // The size of the head has a limit. With a limit for the number, Node.js drops the others.
+      request.maxHeadersCount = 0;
+      request.on("error", (error) => done(failed(error)));
+      request.once("socket", (socket) => {
+        current.socket = socket;
+        if (!isOver) sending();
+      });
+      request.on("upgrade", (_, socket) => {
+        socket.destroy();
+        done(wrong("the answer does not start"));
+      });
+      request.on("information", () => {
+        early += 1;
+        if (early > MAX_EARLY) done(wrong("the answer does not start"));
+      });
+      request.on("response", (response) => {
+        try {
+          read(response, answer, accept, done);
+        } catch (error) {
+          done(error);
+        }
+      });
+      request.end(body?.length ? body : undefined);
+      return stop;
+    });
+  }
+}

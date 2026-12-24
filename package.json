@@ -1,0 +1,28 @@
+{
+  "name": "lobsterdb",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client for a LobsterDB server, for Node.js, with types for TypeScript",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Alexander-Tyagunov/lobsterdb-js.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": "^22.24.0 || ^24.24.0 || >=26.15.1"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "browser": null,
+      "node": "./src/index.js"
+    }
+  },
+  "types": "./src/index.d.ts",
+  "files": [
+    "src/*.js",
+    "src/index.d.ts"
+  ],
+  "sideEffects": false
+}

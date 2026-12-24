@@ -1,0 +1,256 @@
+// Makes the request of each operation, and checks all that the caller gave.
+
+import * as decode from "./decode.js";
+import { ConfigError } from "./errors.js";
+import { writeJson } from "./json.js";
+
+const MAX_FILE = 25 << 20;
+// The server stops at 16 MiB. The rest is for the end of the answer.
+const MAX_ANSWER = 17 << 20;
+const MAX_ID = (1n << 63n) - 1n;
+const NAME = /^[\p{L}\p{N}_]{1,255}$/u;
+const MEDIA_TYPE =
+  /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:; ?charset=[A-Za-z0-9-]{1,40})?$/;
+const PARAM_TYPE =
+  /^(?:string|int|float|decimal|bool|date|timestamp|appointment|choice|money [A-Z]{3}|link .+)$/;
+const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+
+function request(operation, method, path, decodeAnswer, more = {}) {
+  return {
+    operation,
+    method,
+    path,
+    decode: decodeAnswer,
+    body: null,
+    contentType: "application/json",
+    fileName: null,
+    changesData: false,
+    hasToken: true,
+    canRetry: true,
+    isFile: false,
+    maxAnswer: MAX_ANSWER,
+    ...more,
+  };
+}
+
+/** Returns the names and the values of the headers in one list, as node:http takes them. */
+export function headersOf({ body, contentType, fileName, hasToken }, authority, secret) {
+  const headers = ["Host", authority, "User-Agent", "lobsterdb-javascript"];
+  headers.push("Accept-Encoding", "identity");
+  if (body) headers.push("Content-Type", contentType, "Content-Length", String(body.length));
+  if (fileName !== null) headers.push("Lobster-File-Name", fileName);
+  if (hasToken) headers.push("Authorization", secret());
+  return headers;
+}
+
+const ONCE = { changesData: true, canRetry: false };
+
+function refuse(operation, detail) {
+  throw new ConfigError(null, { operation, detail });
+}
+
+/** A value for a name with a `$` in a query, with its type. */
+export class Param {
+  // A private field, because a log shows all others.
+  #value;
+
+  constructor(type, value) {
+    if (typeof type !== "string" || !PARAM_TYPE.test(type)) {
+      refuse(
+        "query",
+        "the type of a Param is one of an answer, such as 'decimal', 'money EUR' or " +
+          "'link customers', but not 'file' or 'json'",
+      );
+    }
+    this.type = type;
+    this.#value = value;
+    Object.freeze(this);
+  }
+
+  get value() {
+    return this.#value;
+  }
+}
+
+/** Returns the JSON form of one value, or `undefined`. */
+function paramOf(value) {
+  if (value instanceof Param) {
+    const { type, value: inner } = value;
+    if (inner === null) return { type, value: null };
+    const isWhole = typeof inner === "bigint" || Number.isSafeInteger(inner);
+    if (type === "float") return Number.isFinite(inner) ? { type, value: inner } : undefined;
+    if (type === "bool") return typeof inner === "boolean" ? { type, value: inner } : undefined;
+    if (inner instanceof Date && type === "timestamp") return paramOf(inner);
+    // A number with a fraction can already be another one than the caller wrote.
+    const isNumeric = type === "int" || type === "decimal" || /^(?:money|link) /.test(type);
+    if (isNumeric && isWhole) return { type, value: String(inner) };
+    return typeof inner === "string" ? { type, value: inner } : undefined;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime())
+      ? undefined
+      : { type: "timestamp", value: value.toISOString() };
+  }
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    // A whole number above 2^53 has perhaps lost digits, so it must be a bigint.
+    const isFraction = Number.isFinite(value) && !Number.isInteger(value);
+    return isFraction ? { type: "float", value } : undefined;
+  }
+  return ["string", "number", "bigint", "boolean"].includes(typeof value) || value === null
+    ? value
+    : undefined;
+}
+
+function paramsOf(params) {
+  const parent = params !== null && typeof params === "object" ? Object.getPrototypeOf(params) : 0;
+  const names = parent === null || parent === Object.prototype ? Object.keys(params) : [""];
+  if (!names.every((name) => NAME.test(name))) {
+    refuse("query", "params must be a plain object with the names, without the $");
+  }
+  const body = Object.create(null);
+  for (const name of names) {
+    const value = params[name];
+    const found = Array.isArray(value) ? Array.from(value, paramOf) : paramOf(value);
+    if (found === undefined || (Array.isArray(found) && found.includes(undefined))) {
+      // The value stays out of the text. The name is from the program, not from its user.
+      refuse(
+        "query",
+        `the value of $${name} has no type of LobsterDB. A number must be finite, a whole number ` +
+          "above 2^53 must be a bigint, and a list has no lists in it",
+      );
+    }
+    body[name] = found;
+  }
+  return body;
+}
+
+export function query(text, params, { maxRows, zone }) {
+  if (typeof text !== "string") refuse("query", "the query must be a text");
+  const body = { query: text };
+  if (params !== undefined) body.params = paramsOf(params);
+  if (maxRows !== undefined) body.max_rows = whole("query", maxRows, "maxRows", 0n);
+  if (zone !== undefined) body.zone = zone;
+  const json = writeJson("query", body);
+  return request("query", "POST", "/v1/query", decode.decodeResult, { body: json });
+}
+
+function changesOf(operation, changes) {
+  if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
+  return { changes };
+}
+
+export function write(changes, { reason }) {
+  const body = changesOf("write", changes);
+  if (reason !== undefined) body.reason = reason;
+  const data = writeJson("write", body);
+  return request("write", "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
+}
+
+export function dryRun(changes) {
+  const body = writeJson("dryRun", { ...changesOf("dryRun", changes), dry_run: true });
+  // It saves nothing, but it goes to the address for writes. Only a read is sent again.
+  return request("dryRun", "POST", "/v1/write", decode.decodeDryRun, { body, canRetry: false });
+}
+
+export function history({ collection, id, change, before, limit }) {
+  const kinds = [collection !== undefined, change !== undefined, before !== undefined];
+  if ((collection === undefined) !== (id === undefined) || kinds.filter(Boolean).length > 1) {
+    refuse("history", "give collection and id, or change, or before, or none");
+  }
+  const body = {};
+  if (collection !== undefined) body.collection = collection;
+  for (const [name, value] of Object.entries({ id, change, before, limit })) {
+    if (value !== undefined) body[name] = whole("history", value, name, name === "id" ? 0n : 1n);
+  }
+  const data = writeJson("history", body);
+  const decodeAnswer = (answer) => decode.decodeHistory(answer, collection);
+  return request("history", "POST", "/v1/history", decodeAnswer, { body: data });
+}
+
+// With this media type, the server looks at the ending of the name.
+const UNKNOWN_TYPE = "application/octet-stream";
+
+export function uploadFile(
+  collection,
+  id,
+  field,
+  { name, content, mediaType = UNKNOWN_TYPE },
+) {
+  if (!(content instanceof Uint8Array)) refuse("uploadFile", "the content must be a Uint8Array");
+  if (content.byteLength > MAX_FILE) {
+    throw new ConfigError("too_large", {
+      operation: "uploadFile",
+      detail: "a file can have 25 MiB",
+    });
+  }
+  if (typeof mediaType !== "string" || !MEDIA_TYPE.test(mediaType)) {
+    refuse("uploadFile", "the media type is not valid");
+  }
+  const fileName = encode(name);
+  if (fileName === null || Buffer.byteLength(name) > 255 || /[/\\:]|^[. ]*$/.test(name)) {
+    // The name stays out of the text, because it can be private.
+    refuse(
+      "uploadFile",
+      "the name of a file has 1 to 255 bytes, without /, \\, : and control characters, and not " +
+        "only points and spaces",
+    );
+  }
+  const path = filePath("uploadFile", { collection, id, field });
+  return request("uploadFile", "PUT", path, decode.decodeUpload, {
+    // A copy, because the caller can change the bytes while they are sent.
+    body: Buffer.from(content),
+    contentType: mediaType,
+    fileName,
+    isFile: true,
+    ...ONCE,
+  });
+}
+
+export function downloadFile(collection, id, field) {
+  const path = filePath("downloadFile", { collection, id, field });
+  const more = { isFile: true, maxAnswer: MAX_FILE };
+  return request("downloadFile", "GET", path, decode.decodeDownload, more);
+}
+
+export function describe() {
+  return request("describe", "GET", "/v1/describe", decode.decodeText);
+}
+
+export function backup() {
+  // A second backup would take the disk space of the first one again.
+  const more = { body: Buffer.alloc(0), isFile: true, ...ONCE };
+  return request("backup", "POST", "/v1/backup", decode.decodeBackup, more);
+}
+
+export function isUp(operation) {
+  const path = { health: "/healthz", ready: "/readyz" }[operation];
+  // These need no token, so they do not get one.
+  return request(operation, "GET", path, () => true, { hasToken: false, canRetry: false });
+}
+
+function whole(operation, value, name, least = 1n) {
+  const isWhole = typeof value === "bigint" || Number.isSafeInteger(value);
+  if (!isWhole || value < least || value > MAX_ID) {
+    refuse(operation, `${name} must be a whole number from ${least} to 2^63-1, with all digits`);
+  }
+  return value;
+}
+
+function filePath(operation, parts) {
+  const encoded = Object.entries(parts).map(([name, value]) => {
+    const text = name === "id" ? String(whole(operation, value, "id")) : encode(value);
+    // The value stays out of the text: it can be the name of a private file.
+    if (text === null) {
+      refuse(operation, `${name} must have 1 to 1024 characters, without control characters`);
+    }
+    return `${name}=${text}`;
+  });
+  return `/v1/file?${encoded.join("&")}`;
+}
+
+function encode(value) {
+  if (typeof value !== "string" || !value || value.length > 1024) return null;
+  if (CONTROL.test(value) || !value.isWellFormed()) return null;
+  const byCode = (one) => `%${one.charCodeAt(0).toString(16).toUpperCase()}`;
+  return encodeURIComponent(value).replace(/[!'()*]/g, byCode);
+}

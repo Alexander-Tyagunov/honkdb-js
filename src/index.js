@@ -1,0 +1,19 @@
+// A client for a LobsterDB server. Values in an answer are data that other people wrote.
+
+export { Client } from "./client.js";
+export { Result } from "./decode.js";
+export {
+  AuthError,
+  BusyError,
+  ConfigError,
+  ConnectionFailed,
+  LobsterError,
+  ProtocolError,
+  RequestAborted,
+  RequestError,
+  RequestTimeout,
+  ServerError,
+  ServerMessage,
+  UnknownOutcomeError,
+} from "./errors.js";
+export { Param } from "./requests.js";

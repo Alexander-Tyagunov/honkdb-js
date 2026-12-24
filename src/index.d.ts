@@ -1,0 +1,462 @@
+/// <reference lib="esnext.disposable" />
+// The types of the package. They describe answers and check nothing when the program runs.
+
+/** A value of JSON. */
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly Json[]
+  | { readonly [name: string]: Json };
+
+/**
+ * A value in an answer. The type of the column or field says which kind it has:
+ *
+ * - `int`, `link customers` and an id: `number` up to 2^53 - 1, and `bigint` above it
+ * - `decimal` and `money EUR`: a `string` with all digits
+ * - `date`, `timestamp`, `appointment`, `choice` and `string`: a `string`
+ * - `file`: an object like {@link FileInfo}
+ */
+export type Value = Json | bigint;
+
+/** The value of a `file` field. The bytes come with {@link Client.downloadFile}. */
+export interface FileInfo {
+  /** A person chose this name. Do not use it as a path. */
+  readonly name: string;
+  readonly type: string;
+  readonly size: number;
+}
+
+/** A whole number of 64 bits. It is a `bigint` when a `number` would lose digits. */
+export type Int = number | bigint;
+
+/** The name of a type, as in `types` of an answer. Not `file` and not `json`. */
+export type ParamType =
+  | "string"
+  | "int"
+  | "float"
+  | "decimal"
+  | "bool"
+  | "date"
+  | "timestamp"
+  | "appointment"
+  | "choice"
+  | `money ${string}`
+  | `link ${string}`;
+
+export type ParamValue = string | number | bigint | boolean | Date | null;
+
+/**
+ * A value for a name with a `$` in a query, with its type. A `string` for a decimal needs it, for
+ * example `new Param("decimal", "19.90")`.
+ */
+export class Param {
+  #private;
+  constructor(type: ParamType, value: ParamValue);
+  readonly type: ParamType;
+  get value(): ParamValue;
+}
+
+export type ParamInput = ParamValue | Param;
+
+/** The values of a query by their names, without the `$`. A list is for `in $name`. */
+export interface Params {
+  readonly [name: string]: ParamInput | readonly ParamInput[];
+}
+
+/** A value in a write. `undefined` is not a value: use `null`, or leave the field out. */
+export type InputValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | Date
+  | readonly InputValue[]
+  | { readonly [name: string]: InputValue };
+
+export interface InputRecord {
+  readonly [field: string]: InputValue;
+}
+
+export interface InsertChange {
+  readonly op: "insert";
+  readonly collection: string;
+  readonly record: InputRecord;
+}
+
+/** Changes only the fields that `record` names. */
+export interface UpdateChange {
+  readonly op: "update";
+  readonly collection: string;
+  readonly id: Int | string;
+  readonly record: InputRecord;
+}
+
+export interface DeleteChange {
+  readonly op: "delete";
+  readonly collection: string;
+  readonly id: Int | string;
+}
+
+/** Takes back an earlier change. */
+export interface UndoChange {
+  readonly op: "undo";
+  readonly change: Int;
+}
+
+/** An operation of the server on the schema or the history. The server checks its members. */
+export interface SchemaChange {
+  readonly op:
+    | "create_collection"
+    | "create_index"
+    | "set_rules"
+    | "set_computed"
+    | "set_unique_together"
+    | "set_checks"
+    | "set_triggers"
+    | "set_schedules"
+    | "set_roles"
+    | "set_numbers"
+    | "set_currency"
+    | "set_choices"
+    | "set_time_zone"
+    | "purge"
+    | "keep_history"
+    | "remove_history";
+  readonly [name: string]: InputValue;
+}
+
+export type Change = InsertChange | UpdateChange | DeleteChange | UndoChange | SchemaChange;
+
+/** The settings of a client. All times are in milliseconds. */
+export interface ClientOptions {
+  /** A PEM file with the certificates of your own authority. Only these count then. */
+  readonly ca?: string | undefined;
+  /** The time for one operation with its repetitions. 45,000 without a value. */
+  readonly timeout?: number | undefined;
+  /** The time for an operation with a file, and for a backup. 150,000 without a value. */
+  readonly fileTimeout?: number | undefined;
+  /** The time to open a connection. 5,000 without a value. */
+  readonly connectTimeout?: number | undefined;
+  /** How often the client sends a read again, from 0 to 5. 2 without a value. */
+  readonly retries?: number | undefined;
+  /** From 1 to 256. 10 without a value. */
+  readonly maxConnections?: number | undefined;
+  /**
+   * If a faulty server or proxy sends an answer that no request asked for, a reused connection can
+   * mix up answers. For a client shared by several users behind a proxy, turn on a new connection
+   * for every request with `false`. This is slower. Without a value, it is `true`.
+   */
+  readonly reuseConnections?: boolean | undefined;
+  /** The number of values in one answer. 2,000,000 without a value. */
+  readonly maxValues?: number | undefined;
+}
+
+export interface CallOptions {
+  /** The time for this operation in milliseconds. */
+  readonly timeout?: number | undefined;
+  /** Stops the operation. A write that was already sent can still be saved. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface QueryOptions extends CallOptions {
+  /** 1,000 without a value, and at most 100,000. */
+  readonly maxRows?: Int | undefined;
+  /** The time zone of the query, such as `Europe/Berlin`. */
+  readonly zone?: string | undefined;
+}
+
+export interface WriteOptions extends CallOptions {
+  /** A text for the history that says why. */
+  readonly reason?: string | undefined;
+}
+
+/** Give `collection` and `id`, or `change`, or `before`, or none of them. */
+export interface HistoryOptions extends CallOptions {
+  readonly collection?: string | undefined;
+  readonly id?: Int | undefined;
+  readonly change?: Int | undefined;
+  readonly before?: Int | undefined;
+  readonly limit?: Int | undefined;
+}
+
+export interface IterateHistoryOptions extends CallOptions {
+  /** 100 without a value. */
+  readonly pageSize?: Int | undefined;
+}
+
+export interface UploadOptions extends CallOptions {
+  /** 1 to 255 bytes, without `/`, `\`, `:` and control characters. */
+  readonly name: string;
+  /** At most 25 MiB. */
+  readonly content: Uint8Array;
+  /** Without it, the ending of the name decides. */
+  readonly mediaType?: string | undefined;
+}
+
+export interface DownloadOptions extends CallOptions {
+  /** The path of a new file. It must not exist. */
+  readonly to?: string | undefined;
+}
+
+export interface Stats {
+  readonly rows: number;
+  /** `true` when more rows exist than `maxRows`. */
+  readonly truncated: boolean;
+  /** `null` for a token with a role of the database, like the two values after it. */
+  readonly plan: string | null;
+  readonly scanned: number | null;
+  readonly elapsedUs: number | null;
+}
+
+/** The answer to a query. `Row` is the type of one record. Nothing checks it. */
+export class Result<Row extends object = Record<string, Value>> {
+  private constructor();
+  readonly columns: readonly string[];
+  readonly types: readonly string[];
+  readonly rows: Value[][];
+  readonly stats: Stats;
+  /** Gives each row as an object without a prototype. Fails when two columns have one name. */
+  records(): Row[];
+}
+
+/** The types of values by collection and field. */
+export interface FieldTypes {
+  readonly [collection: string]: { readonly [field: string]: string };
+}
+
+/** Values by field. */
+export interface RecordValues {
+  [field: string]: Value;
+}
+
+export interface DefaultValues {
+  readonly collection: string;
+  readonly id: Int;
+  readonly record: RecordValues;
+}
+
+/** What the server says about its triggers. */
+export interface TriggerRun {
+  readonly [name: string]: Json;
+}
+
+/** The answer to a write that is on the disk of the server. */
+export interface WriteResult {
+  /** One id for each insert, in their order. */
+  readonly insertedIds: Int[];
+  /** The number of the change, or `null` when the database keeps no history. */
+  readonly change: number | null;
+  readonly types: FieldTypes;
+  /** The values that the database added to new records. */
+  readonly defaults: DefaultValues[];
+  /** `false` when some values are not in `defaults`, because there are too many. */
+  readonly defaultsComplete: boolean;
+  readonly triggers: TriggerRun[];
+}
+
+/** A record before and after a change. A state is `null` when there is no record. */
+export interface TriedRecord {
+  readonly collection: string;
+  readonly id: Int;
+  readonly before: RecordValues | null;
+  readonly after: RecordValues | null;
+}
+
+/** What a write would do. Nothing was saved. */
+export interface DryRunResult {
+  readonly types: FieldTypes;
+  readonly records: TriedRecord[];
+  /** The number of changed records that are not in `records`. */
+  readonly more: number;
+  readonly triggers: TriggerRun[];
+}
+
+/** An entry of the history. The request decides which members it has. */
+export interface HistoryEntry {
+  /** The number of the change. It is missing when the request named one change. */
+  readonly change?: number;
+  readonly at?: string;
+  /** The name of the token. */
+  readonly by?: string;
+  readonly reason?: string;
+  /** The number of records in the change. */
+  readonly records?: number;
+  /** `true` when the change also changed the schema. */
+  readonly schema?: boolean;
+  readonly collection?: string;
+  readonly id?: Int;
+  /** `"purged"` when somebody removed the values. */
+  readonly before?: RecordValues | "purged" | null;
+  readonly after?: RecordValues | "purged" | null;
+}
+
+export interface HistoryPage {
+  readonly types: FieldTypes;
+  /** The newest change first. */
+  readonly entries: HistoryEntry[];
+  /** The number of entries that did not fit. It is 0 for a page of all changes. */
+  readonly more: number;
+}
+
+export interface Download<Content extends Uint8Array | null = Uint8Array> {
+  /** A person chose this name. Do not use it as a path. */
+  readonly name: string;
+  readonly size: number;
+  /** The bytes, or `null` when they went to the file `to`. */
+  readonly content: Content;
+}
+
+/** A backup on the disk of the server. */
+export interface BackupResult {
+  readonly file: string;
+  readonly records: number;
+}
+
+/**
+ * A client for one LobsterDB server. It runs in Node.js and not in a browser, because each visitor
+ * of a page could read the token.
+ *
+ * `http` works only for this computer. The client connects to `localhost` as 127.0.0.1, never ::1.
+ * For `https`, the client always checks the certificate. It follows no redirect and uses no proxy
+ * of the environment.
+ */
+export class Client {
+  #private;
+  constructor(url: string, token: string, options?: ClientOptions);
+  /**
+   * Runs a LobsterQuery. Put each value into `params` and never into `text`: a value there can
+   * never change the meaning of the query.
+   */
+  query<Row extends object = Record<string, Value>>(
+    text: string,
+    params?: Params,
+    options?: QueryOptions,
+  ): Promise<Result<Row>>;
+  /**
+   * Saves all changes in one transaction, or none. The client never sends a write again. After an
+   * {@link UnknownOutcomeError}, look if it is saved before you send it again.
+   */
+  write(changes: readonly Change[], options?: WriteOptions): Promise<WriteResult>;
+  /** Checks the changes and shows each record before and after, but saves nothing. */
+  dryRun(changes: readonly Change[], options?: CallOptions): Promise<DryRunResult>;
+  /** Returns the collections, fields, links and rules as text. */
+  describe(options?: CallOptions): Promise<string>;
+  /** Shows who changed what: the last changes, those of one record, or one change. */
+  history(options?: HistoryOptions): Promise<HistoryPage>;
+  /** Gives all changes, the newest first, and reads one page at a time. */
+  iterateHistory(options?: IterateHistoryOptions): AsyncGenerator<HistoryEntry, void, undefined>;
+  /** Puts a file in a field of a record. Returns the number of the change. */
+  uploadFile(
+    collection: string,
+    id: Int,
+    field: string,
+    options: UploadOptions,
+  ): Promise<number | null>;
+  /** Reads the file of a record into the new file `to`, which only this user can read. */
+  downloadFile(
+    collection: string,
+    id: Int,
+    field: string,
+    options: DownloadOptions & { readonly to: string },
+  ): Promise<Download<null>>;
+  /** Reads the file of a record into the memory. */
+  downloadFile(
+    collection: string,
+    id: Int,
+    field: string,
+    options?: CallOptions & { readonly to?: undefined },
+  ): Promise<Download>;
+  /** Makes a backup on the disk of the server. It needs a token with the role `admin`. */
+  backup(options?: CallOptions): Promise<BackupResult>;
+  /** Returns `true` when the program of the server runs. It sends no token. */
+  health(options?: CallOptions): Promise<boolean>;
+  /** Returns `true` when the server can answer queries. It sends no token. */
+  ready(options?: CallOptions): Promise<boolean>;
+  /** Closes the connections. Running operations finish first. */
+  close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+  /** Has only the address of the server. */
+  toJSON(): { url: string };
+}
+
+/** What the server said about an error. It can have data, so do not write it to a log. */
+export class ServerMessage {
+  #private;
+  private constructor();
+  get message(): string;
+  get hint(): string | null;
+  /** The number of the change with the problem, starting with 1. */
+  readonly position: number | null;
+  /** The first byte of the error in the UTF-8 form of the query. */
+  readonly start: number | null;
+  /** The byte after the error in the UTF-8 form of the query. */
+  readonly end: number | null;
+  /** Returns the place of the error as indexes of the string `query`. */
+  placeIn(query: string): [start: number, end: number] | null;
+}
+
+/**
+ * The base of all errors of this package. Its text has only the operation, the code and the status.
+ */
+export class LobsterError extends Error {
+  #private;
+  protected constructor();
+  /** The code of the server, or one of this package when `status` is `null`. */
+  readonly code: string;
+  readonly operation: string | null;
+  readonly status: number | null;
+  readonly detail: string | null;
+  /** Finds the request in the log of the server. */
+  readonly requestId: string | null;
+  /** Returns what the server said. It can have data, so do not write it to a log. */
+  serverMessage(): ServerMessage | null;
+}
+
+/** The settings of the client or an argument are not valid. Nothing was sent. */
+export class ConfigError extends LobsterError {
+  readonly name: "ConfigError";
+}
+/** There is no connection to the server, or it broke during a read. */
+export class ConnectionFailed extends LobsterError {
+  readonly name: "ConnectionFailed";
+}
+/** The time for the operation is over. */
+export class RequestTimeout extends LobsterError {
+  readonly name: "RequestTimeout";
+}
+/**
+ * The `signal` stopped the operation, and `name` is `AbortError`. With the code `unknown_outcome`,
+ * a write was already sent, and nobody knows if it is saved.
+ */
+export class RequestAborted extends LobsterError {
+  readonly name: "AbortError";
+}
+/** The token is not valid, or its role is not sufficient. */
+export class AuthError extends LobsterError {
+  readonly name: "AuthError";
+}
+/** The server refused the request. Nothing was saved. */
+export class RequestError extends LobsterError {
+  readonly name: "RequestError";
+}
+/** The server is busy, or the token sent too many requests. Nothing was saved. */
+export class BusyError extends LobsterError {
+  readonly name: "BusyError";
+}
+/** The server could not complete the request. */
+export class ServerError extends LobsterError {
+  readonly name: "ServerError";
+}
+/** The answer is not a valid answer of a LobsterDB server. */
+export class ProtocolError extends LobsterError {
+  readonly name: "ProtocolError";
+}
+/** A write was sent, and nobody knows if the server saved it. */
+export class UnknownOutcomeError extends LobsterError {
+  readonly name: "UnknownOutcomeError";
+  /** The code of the problem. */
+  get reason(): string | null;
+}
