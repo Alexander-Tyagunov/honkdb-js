@@ -171,8 +171,7 @@ test("each type comes back as it was read", async (t) => {
   assert.deepEqual([await value(id, "n"), await value(id, "d")], [1, "3"]);
 });
 
-// The server of 53f76d8 writes this number with 309 digits, and does not read them again.
-test("the largest float comes back", { todo: "needs a newer server" }, async (t) => {
+test("the largest float comes back", async (t) => {
   const { client, add } = await real(t);
   const id = await add({ f: Number.MAX_VALUE });
   await client.edit("things", id, ["f"], () => ({ f: 1 }));
