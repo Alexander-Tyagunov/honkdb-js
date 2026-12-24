@@ -195,8 +195,8 @@ language has no quotes for a name. You can still change such a field with an `up
 
 ### When the answer is lost
 
-After an `UnknownOutcomeError`, the changes can be saved or not. **The client never sends a write again.** Give each
-write its own `reason`, and look for it in the history:
+After an `UnknownOutcomeError`, the changes can be saved or not. The client sends each write one time, or again only
+with a [key](#send-a-write-again-with-a-key). Give each write its own `reason`, and look for it in the history:
 
 ```js
 import { randomUUID } from "node:crypto";
@@ -241,6 +241,57 @@ with a unique value, such as the number of an order. The server then refuses the
 `not_unique`. A token with a [role of the
 database](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#tokens) cannot read the history, so
 look for such a value with a query.
+
+### Send a write again with a key
+
+With `writeKeys: true`, each `write` and each run of `edit` has a random key. When the answer is lost, the client sends
+the same bytes with the same key again, and the server saves them one time. The option is off when you do not set it.
+
+```js
+import { Client, UnknownOutcomeError } from "lobsterdb";
+
+const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
+const options = { writeKeys: true };
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN, options);
+try {
+  const saved = await db.write(changes);
+  console.log(saved.replayed ? "saved, and the answer came again" : "saved");
+} catch (error) {
+  if (!(error instanceof UnknownOutcomeError)) throw error;
+  console.log("Saved or not: look before you send it again");
+} finally {
+  await db.close();
+}
+```
+
+```text
+saved
+```
+
+The client sends the write again when the connection broke, or when the answer does not have the value of the request,
+such as a 502 of a proxy. There are at most 3 tries in the time of the call. This helps with a broken connection, and
+not with a slow server: when the time is over, you get an `UnknownOutcomeError`. After your `signal` stopped the call,
+there is no new try.
+
+- **After an `UnknownOutcomeError`, look at the data first.** A new call has a new key, so the server saves it again.
+  After a lost answer, each end that is not a success is this error.
+- `replayed` is `true` when an earlier try had already saved the changes. The answer then has no `defaults` and no
+  `triggers`, and `defaultsComplete` is `false`. An entry of `insertedIds` can be `null`, which means that the server
+  gives no id for this record. The record is saved.
+- Before the first write, the client asks the server with one more request if it knows keys, and keeps the answer for 10
+  minutes. It asks again before it repeats a write. Without support, it sends the write one time and without a key. When
+  the question fails, the write is not sent, and you get the error of the question.
+- All servers behind one address must be one LobsterDB, and not copies. A database from a backup, or from an export and
+  an import, does not have the keys of later writes. A repeated write can then be saved a second time.
+- The server keeps 200,000 keys of one token, which is about 47 writes in a second over 70 minutes. More writes get a
+  `BusyError`, and nothing is saved. Put several changes into one `write`.
+- **LobsterDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before it if you perhaps
+  need that version again.
+- The client looks at two clocks of its computer before each try. It sends nothing when one of them says that the time
+  is over, for example after the computer slept. It repeats no write when the clock of the computer went back, or after
+  half of the time for which the server knows the key.
+- A write that already left the client can arrive late, for example after the computer slept. Use `edit` or
+  [`expected`](#compare-the-old-values-yourself), so that it cannot replace newer data.
 
 ## Files
 
@@ -425,7 +476,8 @@ compares it before it uses the status, a header or the body of the answer. When 
 two times, the client closes the connection. It sends a read one more time, on a new connection. If that fails too:
 
 - a read gives a `ProtocolError` with the code `request_check_failed`;
-- a write gives an `UnknownOutcomeError`, because the server can have saved it. The client does not send it again.
+- a write gives an `UnknownOutcomeError`, because the server can have saved it. The client sends it again only
+  with a [key](#send-a-write-again-with-a-key).
 
 **The server must support this header.** With an older one, each call fails like this. An answer that a proxy makes
 itself, for example with the status 502, has no value either, so the error does not show its status or its text.
@@ -482,7 +534,8 @@ The types also need those of Node.js or of the DOM, for `AbortSignal`.
 After a broken connection, or when the server is busy, the client sends a read again: at most two times, or `retries`
 times, and never after the end of `timeout`. Other rules hold for these calls:
 
-- `write`, `dryRun`, `uploadFile` and `backup` are never sent again.
+- `dryRun`, `uploadFile` and `backup` are never sent again. `write` is sent again only with a
+  [key](#send-a-write-again-with-a-key), and `retries` does not change its 3 tries.
 - `health` and `ready` are sent one more time at most, and only when the connection broke after the request went out, or
   when the answer is one to another request. A busy server, or one that is not there, gives `false` at once.
 

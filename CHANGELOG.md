@@ -5,3 +5,5 @@
 - The first version of the client: queries, writes, files, the history and backups, with types for TypeScript.
 - `edit` changes a record without the loss of another program's change. `write` takes `expected`, and
   `RecordChangedError` tells that the record is another one now.
+- `writeKeys` is a new option, and it is off without a value. The client then sends a write again after a lost answer,
+  with the same key, and the server saves it one time. `replayed` in the result tells that the answer came again.
