@@ -31,8 +31,9 @@ else
   export TSC
 fi
 
+# One file at a time, because each file starts programs of its own.
 echo "== tests, with the types, the package, secrets, examples and the contract"
-node --test "tests/*.test.js" || failed="$failed tests"
+node --test --test-concurrency=1 "tests/*.test.js" || failed="$failed tests"
 
 if [ -n "$failed" ]; then
   echo "FAILED:$failed" >&2
