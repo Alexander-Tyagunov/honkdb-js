@@ -293,6 +293,7 @@ there is no new try.
   `BusyError`, and nothing is saved. Put several changes into one `write`.
 - **LobsterDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before it if you perhaps
   need that version again.
+- If the server is replaced with a version without keys and back during one call, a write can be saved twice.
 - The client repeats no write when the clock of its computer went back, or after half of the time for which the server
   knows the key.
 - A write that already left the client can arrive late, for example after the computer slept. Use `edit` or

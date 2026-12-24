@@ -19,6 +19,7 @@ import {
 } from "./errors.js";
 import { Answer, CHECK_FAILED } from "./connection.js";
 import { checkSignal, checkTime } from "./settings.js";
+import { isAborted, listen, unlisten } from "./wait.js";
 
 const MAX_WAIT = 10_000;
 
@@ -112,8 +113,9 @@ export class Call {
     this.#timer = setTimeout(() => this.#controller.abort(new RequestTimeout()), time);
     // The reason of the caller stays out of the error, because it can be any value.
     this.#onAbort = () => this.#controller.abort(new RequestAborted());
-    if (this.#outer?.aborted) this.#onAbort();
-    else this.#outer?.addEventListener("abort", this.#onAbort, { once: true });
+    if (!this.#outer) return;
+    if (isAborted(this.#outer)) this.#onAbort();
+    else listen(this.#outer, this.#onAbort);
   }
 
   /** It comes when the time is over or when the caller stops the operation. */
@@ -123,7 +125,7 @@ export class Call {
 
   stop() {
     clearTimeout(this.#timer);
-    this.#outer?.removeEventListener("abort", this.#onAbort);
+    if (this.#outer) unlisten(this.#outer, this.#onAbort);
   }
 
   left() {

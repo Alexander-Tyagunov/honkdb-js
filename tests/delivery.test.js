@@ -1,6 +1,7 @@
 // Repeated requests, stopped requests, and connections that many callers share.
 
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import test from "node:test";
 
 import * as sdk from "../src/index.js";
@@ -170,20 +171,18 @@ test("a stopped request does not give its answer to another one", async (t) => {
 
 test("a signal of the caller keeps no listeners", async (t) => {
   const { signal } = new AbortController();
-  const counts = { add: 0, remove: 0 };
-  const add = signal.addEventListener.bind(signal);
-  const remove = signal.removeEventListener.bind(signal);
-  signal.addEventListener = (...parts) => {
-    counts.add += 1;
-    add(...parts);
+  const count = () => getEventListeners(signal, "abort").length;
+  const counts = [];
+  const reply = () => {
+    counts.push(count());
+    return OK;
   };
-  signal.removeEventListener = (...parts) => {
-    counts.remove += 1;
-    remove(...parts);
-  };
-  const client = clientFor(t, await falseServer(t, OK));
-  for (let at = 0; at < 5; at += 1) await client.query("things", undefined, { signal });
-  assert.deepEqual(counts, { add: 5, remove: 5 });
+  const client = clientFor(t, await falseServer(t, reply));
+  for (let at = 0; at < 5; at += 1) {
+    await client.query("things", undefined, { signal });
+    counts.push(count());
+  }
+  assert.deepEqual(counts, [1, 0, 1, 0, 1, 0, 1, 0, 1, 0]);
 });
 
 test("many callers get their own answers and share connections", async (t) => {

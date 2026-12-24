@@ -257,6 +257,46 @@ test("a stop of the caller gets no repeat", async (t) => {
   }
 });
 
+test("an error of this package from outside does not hide an open write", async (t) => {
+  const errors = [
+    new sdk.ConnectionFailed(null, { operation: "log" }),
+    new sdk.RequestTimeout(null, { operation: "log" }),
+    new sdk.RecordChangedError(null, { operation: "log", status: 409 }),
+  ];
+  const calls = {
+    write: (client, options) => client.write(WRITE, options),
+    edit: (client, options) => client.edit("b", 1, ["n"], () => ({ n: 2 }), options),
+  };
+  const never = () => new Promise(() => {});
+  for (const [name, call] of Object.entries(calls)) {
+    for (const writeKeys of [false, true]) {
+      for (const error of errors) {
+        // As the reason of the signal of the caller.
+        const one = await serve(t, [never], [INFO], { client: { writeKeys } });
+        const controller = new AbortController();
+        const { signal } = controller;
+        const kind = sdk.RequestAborted;
+        const stopped = fails(kind, () => call(one.client, { signal }), "unknown_outcome");
+        while (!kindsOf(one.server).endsWith("W")) await pause(1);
+        controller.abort(error);
+        const found = await stopped;
+        assert.deepEqual([found.operation, found.cause], [name, undefined]);
+        assert.equal(kindsOf(one.server).replace(/[ir]/g, ""), "W");
+        // In a method of the signal itself.
+        const own = new AbortController().signal;
+        const refuse = () => {
+          throw error;
+        };
+        Object.defineProperty(own, "aborted", { get: refuse });
+        Object.assign(own, { addEventListener: refuse, removeEventListener: refuse });
+        const two = await serve(t, [null, SAVED], [INFO], { client: { writeKeys } });
+        if (writeKeys) assert.equal((await call(two.client, { signal: own })).change, 2);
+        else assert.equal((await unknown(() => call(two.client, { signal: own }))).operation, name);
+      }
+    }
+  }
+});
+
 test("no error shows the key", async (t) => {
   for (const last of [null, refusal(500, "internal")]) {
     const { client, server } = await serve(t, [null, last]);
