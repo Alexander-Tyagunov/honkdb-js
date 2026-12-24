@@ -201,10 +201,10 @@ test("many callers get their own answers and share connections", async (t) => {
 });
 
 test("errors do not take places for ever", async (t) => {
-  const server = await falseServer(t, (request) => (request.includes("bad") ? null : OK));
+  const server = await falseServer(t, (request) => (request.includes("wrong") ? null : OK));
   const client = clientFor(t, server, { maxConnections: 2, retries: 0 });
   const calls = Array.from({ length: 50 }, (_, at) =>
-    client.query(at % 2 ? "bad" : "things").catch((error) => error),
+    client.query(at % 2 ? "wrong" : "things").catch((error) => error),
   );
   const got = await Promise.all(calls);
   assert.equal(got.filter((one) => one instanceof sdk.ConnectionFailed).length, 25);
