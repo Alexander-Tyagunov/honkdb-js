@@ -307,7 +307,9 @@ test("a repeat only while both clocks permit it", async (t) => {
       );
       if (isRepeated) assert.equal((await client.write(WRITE)).replayed, true);
       else await unknown(() => client.write(WRITE));
-      assert.equal(kindsOf(server), isRepeated ? "iWiW" : "iWi");
+      // With a clock that gives no number, also the question does not go out.
+      const isAsked = place || !Number.isNaN(by.wall);
+      assert.equal(kindsOf(server), isRepeated ? "iWiW" : isAsked ? "iWi" : "iW");
       own.end();
     }
   }

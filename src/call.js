@@ -2,6 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 
+import { clocks, isOver } from "./clocks.js";
 import { readServerError, requestIdOf } from "./decode.js";
 import {
   AuthError,
@@ -85,6 +86,8 @@ export class Call {
   /** After an answer to another request, the next attempt opens a connection of its own. */
   needsNew = false;
   #controller = new AbortController();
+  #start = clocks.now();
+  #time;
   #end;
   #timer;
   #outer;
@@ -104,7 +107,7 @@ export class Call {
     this.#retries = request.canRetry ? Math.min(most, limits.retries) : 0;
     this.#maxValues = limits.maxValues;
     this.#reuse = limits.reuseConnections;
-    this.timeLimit = time;
+    this.#time = time;
     this.#end = performance.now() + time;
     this.#timer = setTimeout(() => this.#controller.abort(new RequestTimeout()), time);
     // The reason of the caller stays out of the error, because it can be any value.
@@ -138,7 +141,17 @@ export class Call {
   }
 
   /** Comes directly before the first byte goes out. An error stops the attempt. */
-  beforeSend() {}
+  beforeSend() {
+    if (!this.isLate) return;
+    const { operation } = this.request;
+    const detail = `nothing was ${operation === "edit" ? "saved" : "sent"}`;
+    throw new RequestTimeout(null, { operation, detail: this.wasSent ? null : detail });
+  }
+
+  /** Looks at both clocks. A computer that slept must not send an old request. */
+  get isLate() {
+    return isOver(this.#start, this.#time);
+  }
 
   // A new value for each attempt. Thus a late answer to the last one does not fit either.
   answer(check = randomBytes(16).toString("hex")) {

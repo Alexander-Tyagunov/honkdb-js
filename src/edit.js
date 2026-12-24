@@ -60,12 +60,10 @@ export class Edit {
   #signal;
   #start = clocks.now();
   #time;
-  #hasKeys;
   #runs = 0;
 
   constructor({ collection, id, fields, change }, { reason, timeout, signal }, limits) {
     this.#time = timeout === undefined ? limits.timeout : checkTime(timeout);
-    this.#hasKeys = limits.writeKeys;
     this.#signal = checkSignal(signal);
     if (!isName(collection, NO_COLLECTION)) refuse("edit cannot use this name of a collection");
     if (!Array.isArray(fields) || !fields.length) {
@@ -87,13 +85,11 @@ export class Edit {
   /** The time and the signal for the next request. */
   get limits() {
     const here = clocks.now();
-    let timeout = this.#time - (here.steady - this.#start.steady);
-    if (this.#hasKeys) {
-      // A computer that slept must not send an old write.
-      timeout = Math.min(timeout, this.#time - (here.wall - this.#start.wall));
-    }
+    const steady = here.steady - this.#start.steady;
+    // Both clocks count, because a computer that slept must not send an old write.
+    const timeout = this.#time - Math.max(steady, here.wall - this.#start.wall);
     // The shortest time of a request is 1 ms.
-    if (timeout < 1) throw tooLate();
+    if (!(timeout >= 1)) throw tooLate();
     return { timeout, signal: this.#signal };
   }
 

@@ -4,13 +4,7 @@ import { randomBytes } from "node:crypto";
 
 import { Call } from "./call.js";
 import { clocks, isOver } from "./clocks.js";
-import {
-  ConfigError,
-  ConnectionFailed,
-  ProtocolError,
-  RequestAborted,
-  RequestTimeout,
-} from "./errors.js";
+import { ConfigError, ConnectionFailed, ProtocolError, RequestAborted } from "./errors.js";
 import * as requests from "./requests.js";
 
 const MAX_TRIES = 3;
@@ -39,7 +33,6 @@ export class Support {
  */
 export class KeyedWrite extends Call {
   #support;
-  #start = clocks.now();
   #first = null;
   #key = null;
   #time = null;
@@ -102,18 +95,12 @@ export class KeyedWrite extends Call {
     return this.#key ? ["Idempotency-Key", this.#key()] : [];
   }
 
-  /** Looks at both clocks. A computer that slept must not send an old write. */
-  beforeSend() {
+  get isLate() {
     const here = clocks.now();
     const first = this.#first;
-    const isLate =
-      isOver(this.#start, this.timeLimit) ||
-      (first !== null && (isOver(first, this.#time / 2) || here.wall < first.wall));
-    if (isLate) {
-      const detail = `nothing was ${this.request.operation === "edit" ? "saved" : "sent"}`;
-      throw new RequestTimeout(null, { operation: this.request.operation, detail });
-    }
     this.#first ??= here;
+    if (first && (isOver(first, this.#time / 2) || here.wall < first.wall)) return true;
+    return super.isLate;
   }
 
   finish(answer) {

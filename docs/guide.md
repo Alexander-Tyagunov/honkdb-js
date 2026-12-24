@@ -250,6 +250,9 @@ look for such a value with a query.
 With `writeKeys: true`, each `write` and each run of `edit` has a random key. When the answer is lost, the client sends
 the same bytes with the same key again, and the server saves them one time. The option is off when you do not set it.
 
+**Turn keys on only if the server's clock is kept right automatically.** If the server's clock jumps forward, a repeated
+write can be saved twice.
+
 ```js
 import { Client, UnknownOutcomeError } from "lobsterdb";
 
@@ -290,9 +293,8 @@ there is no new try.
   `BusyError`, and nothing is saved. Put several changes into one `write`.
 - **LobsterDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before it if you perhaps
   need that version again.
-- The client looks at two clocks of its computer before each try. It sends nothing when one of them says that the time
-  is over, for example after the computer slept. It repeats no write when the clock of the computer went back, or after
-  half of the time for which the server knows the key.
+- The client repeats no write when the clock of its computer went back, or after half of the time for which the server
+  knows the key.
 - A write that already left the client can arrive late, for example after the computer slept. Use `edit` or
   [`expected`](#compare-the-old-values-yourself), so that it cannot replace newer data.
 
@@ -533,6 +535,9 @@ The types also need those of Node.js or of the DOM, for `AbortSignal`.
 | Size of an answer | 16 MiB |
 | Values in an answer | 2,000,000, or `maxValues` |
 | Lists and objects inside of each other, in an answer | 128 levels |
+
+Before each request, the client looks at two clocks of its computer. When one of them says that the time of the call is
+over, for example after the computer slept, it sends nothing. A clock that went back does not change the time of a call.
 
 After a broken connection, or when the server is busy, the client sends a read again: at most two times, or `retries`
 times, and never after the end of `timeout`. Other rules hold for these calls:
