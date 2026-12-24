@@ -276,6 +276,8 @@ test("an idle connection keeps nothing of the last answer", async (t) => {
     const look = async () => {
       await pause(100);
       gc();
+      // Node.js gives the memory back a little after gc() has returned.
+      await pause(200);
       seen.push(process.memoryUsage().arrayBuffers > ${size});
     };
     let answer = new Answer(${size}, 1, "${CHECK}");
