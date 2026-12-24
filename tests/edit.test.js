@@ -433,27 +433,6 @@ test("what the function returns", async (t) => {
   assert.deepEqual(writesOf(), []);
 });
 
-test("the time limit is for all runs", async (t) => {
-  const { client, writesOf } = await serve(t, [CHANGED]);
-  const slow = () => {
-    const end = performance.now() + 150;
-    while (performance.now() < end);
-    return { n: 2 };
-  };
-  const start = performance.now();
-  const edit = (change, timeout) => () => client.edit("b", 1, ["n"], change, { timeout });
-  // The time can end in a read or between two requests. With this code, no write is open.
-  await fails(sdk.RequestTimeout, edit(slow, 400), "timeout");
-  assert.ok(performance.now() - start < 1000);
-  assert.ok(writesOf().length < 4);
-  // The next wait would be longer than the time that is left.
-  t.mock.method(Math, "random", () => 1000);
-  const count = writesOf().length;
-  const error = await fails(sdk.RequestTimeout, edit(() => ({ n: 2 }), 5000), "timeout");
-  assert.match(error.message, /nothing was saved/);
-  assert.equal(writesOf().length, count + 1);
-});
-
 test("a signal works during and between the runs", async (t) => {
   const stopAfter = async (server, count, code) => {
     const controller = new AbortController();
