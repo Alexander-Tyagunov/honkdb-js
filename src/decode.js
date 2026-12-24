@@ -7,6 +7,7 @@ import { plainValue, readJson } from "./json.js";
 
 const MAX_INT = (1n << 63n) - 1n;
 const INT = /^-?[0-9]{1,19}$/;
+const ID = /^(?:0|[1-9][0-9]{0,18})$/;
 const DECIMAL = /^-?[0-9]{1,40}(?:\.[0-9]{1,40})?$/;
 const STATES = ["before", "after", "record"];
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -90,9 +91,17 @@ function toInt(value) {
   throw invalid("a value does not fit its type");
 }
 
-/** Reads the id of a record. 0 is never one: the server sends it when it gives no id. */
+/** Reads an id as a query gives it. It can be the 0 that the caller sent as a parameter. */
+function toLink(value) {
+  if (isText(value) && ID.test(value)) return toInt(value);
+  throw invalid("a value does not fit its type");
+}
+
+/** Reads the id of a record. 0 is never one. */
 function toId(value) {
-  return toInt(value) || null;
+  const id = toLink(value);
+  if (id === 0) throw invalid("a value does not fit its type");
+  return id;
 }
 
 /** An amount stays a text, because a `number` would change 0.1. */
@@ -114,7 +123,8 @@ function toOther(value) {
 }
 
 function converterOf(type) {
-  if (type === "int" || type.startsWith("link ")) return toInt;
+  if (type === "int") return toInt;
+  if (type.startsWith("link ")) return toLink;
   if (type === "decimal" || type.startsWith("money ")) return toDecimal;
   if (type === "float") return toFloat;
   return type === "json" ? plainValue : toOther;
@@ -186,7 +196,7 @@ function typesOf(body) {
 function typed(entries, types, collection) {
   return entries.map((source) => {
     const entry = plainValue(source);
-    if (![undefined, null].includes(entry.id)) entry.id = toId(entry.id);
+    if (Object.hasOwn(entry, "id")) entry.id = toId(entry.id);
     const name = entry.collection ?? collection;
     const fields = (isText(name) && types[name]) || {};
     for (const state of STATES) {
@@ -195,7 +205,8 @@ function typed(entries, types, collection) {
       if (!isObject(values)) continue;
       for (const key of Object.keys(values)) {
         const type = Object.hasOwn(fields, key) ? fields[key] : "";
-        if (values[key] !== null) values[key] = converterOf(type)(values[key]);
+        const convert = type.startsWith("link ") ? toId : converterOf(type);
+        if (values[key] !== null) values[key] = convert(values[key]);
       }
     }
     return entry;
@@ -208,8 +219,11 @@ export function decodeWrite(answer) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
+  // Only a repeated answer has a 0, for a record whose id the server does not give any more.
+  const isReplayed = answer.headers.get("lobster-replayed") === "yes";
+  const readId = (id) => (isReplayed && id === "0" ? null : toId(id));
   const written = {
-    insertedIds: listOf(body, "inserted_ids", () => true).map(toId),
+    insertedIds: listOf(body, "inserted_ids", () => true).map(readId),
     change: maybe(body, "change", isCount),
     types,
     defaults: typed(listOf(body, "defaults", isObject, []), types),

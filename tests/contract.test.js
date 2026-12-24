@@ -209,31 +209,125 @@ test("the answer to a write", async (t) => {
   assert.equal(got.defaultsComplete, false);
 });
 
-test("the id 0 is no id", async (t) => {
-  const types = { orders: { n: "int", customer: "link customers" } };
-  const zeros = { n: "0", customer: "0" };
-  const kept = { n: 0, customer: 0 };
-  const clientOf = async (body) => clientFor(t, await falseServer(t, answer(body)));
-  const defaults = ["7", "0"].map((id) => ({ collection: "orders", id, record: zeros }));
-  const body = { committed: true, inserted_ids: ["7", "0", "9"], types, defaults };
-  const saved = await (await clientOf(body)).write(WRITE);
-  assert.deepEqual(saved.insertedIds, [7, null, 9]);
-  assert.deepEqual(saved.defaults.map(({ id }) => id), [7, null]);
-  for (const { record } of saved.defaults) assert.deepEqual({ ...record }, kept);
+const REPLAYED = ["Lobster-Replayed: yes"];
+const LARGEST = 2n ** 63n - 1n;
 
-  const state = { collection: "orders", id: "0", before: null, after: zeros };
-  const dry = { committed: false, dry_run: true, more: 0, records: [state], types };
-  const [tried] = (await (await clientOf(dry)).dryRun(WRITE)).records;
-  const page = { states: [state], more: 0, types };
-  const [entry] = (await (await clientOf(page)).history({ change: 3 })).entries;
-  for (const { id, after } of [tried, entry]) {
-    assert.equal(id, null);
-    assert.deepEqual({ ...after }, kept);
+const clientOf = async (t, body, headers) =>
+  clientFor(t, await falseServer(t, answer(body, 200, headers)));
+
+test("only a repeated answer has the id 0", async (t) => {
+  const body = { committed: true, inserted_ids: ["7", "0", "9"], defaults_complete: false };
+  const got = await (await clientOf(t, body, REPLAYED)).write(WRITE);
+  assert.deepEqual(got.insertedIds, [7, null, 9]);
+  assert.deepEqual([got.defaults, got.defaultsComplete], [[], false]);
+  for (const headers of [[], ["Lobster-Replayed: no"]]) {
+    const client = await clientOf(t, body, headers);
+    await fails(sdk.UnknownOutcomeError, () => client.write(WRITE));
   }
+  // In a repeated answer, only the text "0" means that there is no id.
+  for (const wrong of ["00", "-0", "07", 0, null, ""]) {
+    const client = await clientOf(t, { ...body, inserted_ids: [wrong] }, REPLAYED);
+    await fails(sdk.UnknownOutcomeError, () => client.write(WRITE));
+  }
+});
 
-  // A column with the name id can have any whole number.
-  const rows = await clientOf(result([["0", "0"]], ["int", "link customers"]));
-  assert.deepEqual((await rows.query("x")).rows, [[0, 0]]);
+test("defaults can leave out a record", async (t) => {
+  const types = { orders: { n: "int" } };
+  const defaults = [{ collection: "orders", id: "9", record: { n: "0" } }];
+  const body = { committed: true, inserted_ids: ["7", "9"], types, defaults };
+  const got = await (await clientOf(t, body)).write(WRITE);
+  assert.deepEqual(got.insertedIds, [7, 9]);
+  assert.deepEqual(got.defaults.map(({ id, record }) => [id, record.n]), [[9, 0]]);
+});
+
+test("ids and links in an answer", async (t) => {
+  const types = { orders: { customer: "link customers", n: "int" } };
+  const wrongIds = ["0", "01", "+1", "-1", "", 1, null, String(LARGEST + 1n)];
+  const good = [["1", "2", 1, 2], ["1", null, 1, null], [String(LARGEST), "1", LARGEST, 1]];
+  // A link can be empty, but the id of a record cannot.
+  const wrong = wrongIds.map((id) => [id, "1"]);
+  wrong.push(...wrongIds.filter((link) => link !== null).map((link) => ["1", link]));
+  for (const [id, customer, readId, readLink] of [...good, ...wrong]) {
+    const record = { customer, n: "0" };
+    const defaults = [{ collection: "orders", id, record }];
+    const state = { collection: "orders", id, before: null, after: record };
+    const jobs = [
+      [
+        { committed: true, inserted_ids: ["1"], defaults },
+        async (client) => (await client.write(WRITE)).defaults,
+        sdk.UnknownOutcomeError,
+      ],
+      [
+        { committed: false, dry_run: true, more: 0, records: [state] },
+        async (client) => (await client.dryRun(WRITE)).records,
+        sdk.ProtocolError,
+      ],
+      [
+        { states: [state], more: 0 },
+        async (client) => (await client.history({ change: 3 })).entries,
+        sdk.ProtocolError,
+      ],
+    ];
+    for (const [body, call, Kind] of jobs) {
+      const client = await clientOf(t, { ...body, types });
+      if (readId === undefined) {
+        await fails(Kind, () => call(client));
+        continue;
+      }
+      const [entry] = await call(client);
+      const values = entry.record ?? entry.after;
+      assert.deepEqual([entry.id, values.customer, values.n], [readId, readLink, 0]);
+    }
+  }
+});
+
+test("a query can give a link of 0", async (t) => {
+  const body = result([["0", "0", "-1"]], ["link a", "int", "int"], ["l", "id", "n"]);
+  assert.deepEqual((await (await clientOf(t, body)).query("x")).rows, [[0, 0, -1]]);
+  for (const wrong of ["01", "-1", "+1", "", 1]) {
+    const client = await clientOf(t, result([[wrong]], ["link a"]));
+    await fails(sdk.ProtocolError, () => client.query("x"));
+  }
+});
+
+test("an id in a request has no sign and no zeros before it", async (t) => {
+  const changes = (id) => [
+    { op: "update", collection: "a", id, record: {} },
+    { op: "delete", collection: "a", id },
+    { op: "insert", collection: "a", record: { id } },
+  ];
+  const ask = (client, value) =>
+    client.query("a | where l = $x", { x: new sdk.Param("link a", value) });
+  const sent = (server) => JSON.parse(String(server.requests.pop()).split("\r\n\r\n")[1]);
+
+  const server = await falseServer(t, answer({ committed: true, inserted_ids: [] }));
+  const client = clientFor(t, server);
+  const texts = ["01", "+1", "-1", "-0", "00", " 1", "1\n", "", "x", "\u0661"];
+  for (const wrong of [...texts, -1, 1.5, true, LARGEST + 1n, String(LARGEST + 1n)]) {
+    await fails(sdk.ConfigError, () => ask(client, wrong));
+    for (const change of changes(wrong)) {
+      await fails(sdk.ConfigError, () => client.write([change]));
+      await fails(sdk.ConfigError, () => client.dryRun([change]));
+    }
+  }
+  assert.equal(server.requests.length, 0);
+  for (const good of [0, "0", 1, "1", String(LARGEST)]) {
+    for (const change of changes(good)) {
+      await client.write([change]);
+      assert.deepEqual(sent(server).changes, [change]);
+    }
+  }
+  for (const change of changes(LARGEST)) await client.write([change]);
+  // Another field can have any text, also with the name of an operation.
+  await client.write([{ op: "insert", collection: "a", id: "01", record: { n: "01" } }]);
+
+  const reads = await falseServer(t, answer(result([], ["int"])));
+  const reader = clientFor(t, reads);
+  for (const good of [0, "0", 7, LARGEST, null]) {
+    await ask(reader, good);
+    assert.equal(sent(reads).params.x.value, good === null ? null : String(good));
+  }
+  await reader.query("x", { x: "01" });
 });
 
 test("records have the types next to them", async (t) => {

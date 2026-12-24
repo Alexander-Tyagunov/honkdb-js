@@ -42,7 +42,7 @@ export async function good(): Promise<void> {
   ];
   const saved = await client.write(changes, { reason: "x", timeout: 5, signal });
   same<typeof saved.insertedIds, (number | bigint | null)[]>(true);
-  same<(typeof saved.defaults)[0]["id"], number | bigint | null>(true);
+  same<(typeof saved.defaults)[0]["id"], number | bigint>(true);
   same<typeof saved.change, number | null>(true);
   const tried = await client.dryRun(changes);
   same<(typeof tried.records)[0]["after"], sdk.RecordValues | null>(true);

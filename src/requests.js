@@ -8,6 +8,7 @@ const MAX_FILE = 25 << 20;
 // The server stops at 16 MiB. The rest is for the end of the answer.
 const MAX_ANSWER = 17 << 20;
 const MAX_ID = (1n << 63n) - 1n;
+const ID = /^(?:0|[1-9][0-9]{0,18})$/;
 const NAME = /^[\p{L}\p{N}_]{1,255}$/u;
 const MEDIA_TYPE =
   /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:; ?charset=[A-Za-z0-9-]{1,40})?$/;
@@ -85,6 +86,7 @@ function paramOf(value) {
     if (inner instanceof Date && type === "timestamp") return paramOf(inner);
     // A number with a fraction can already be another one than the caller wrote.
     const isNumeric = type === "int" || type === "decimal" || /^(?:money|link) /.test(type);
+    if (type.startsWith("link ") && !isId(inner)) return undefined;
     if (isNumeric && isWhole) return { type, value: String(inner) };
     return typeof inner === "string" ? { type, value: inner } : undefined;
   }
@@ -118,7 +120,8 @@ function paramsOf(params) {
       refuse(
         "query",
         `the value of $${name} has no type of LobsterDB. A number must be finite, a whole number ` +
-          "above 2^53 must be a bigint, and a list has no lists in it",
+          "above 2^53 must be a bigint, a link has no sign and no zeros before it, and a list " +
+          "has no lists in it",
       );
     }
     body[name] = found;
@@ -136,8 +139,32 @@ export function query(text, params, { maxRows, zone }) {
   return request("query", "POST", "/v1/query", decode.decodeResult, { body: json });
 }
 
+/** Is this the id of a record, as a number or as a text without a sign and zeros before it? */
+function isId(value) {
+  const id = typeof value === "string" && ID.test(value) ? BigInt(value) : value;
+  return (typeof id === "bigint" || Number.isSafeInteger(id)) && id >= 0 && id <= MAX_ID;
+}
+
+function hasWrongId(change) {
+  try {
+    // The server says what is wrong with an operation that is not known here.
+    const id = (change?.op === "insert" ? change.record : change)?.id;
+    return id !== undefined && id !== null && !isId(id);
+  } catch {
+    // An error of a getter could show a value. `writeJson` refuses this change.
+    return false;
+  }
+}
+
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
+  if (changes.some(hasWrongId)) {
+    refuse(
+      operation,
+      "an id must be a whole number from 0 to 2^63-1, with all digits, as a number, a bigint or " +
+        "a text without a sign and without zeros before it",
+    );
+  }
   return { changes };
 }
 

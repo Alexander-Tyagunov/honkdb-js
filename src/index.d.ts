@@ -233,8 +233,7 @@ export interface RecordValues {
 
 export interface DefaultValues {
   readonly collection: string;
-  /** `null` when the server gives no id. */
-  readonly id: Int | null;
+  readonly id: Int;
   readonly record: RecordValues;
 }
 
@@ -245,14 +244,20 @@ export interface TriggerRun {
 
 /** The answer to a write that is on the disk of the server. */
 export interface WriteResult {
-  /** One for each insert, in their order. It is `null` when the server gives no id. */
+  /**
+   * One for each insert, in their order. It is `null` when the server repeats an earlier answer and
+   * does not give this id any more.
+   */
   readonly insertedIds: (Int | null)[];
   /** The number of the change, or `null` when the database keeps no history. */
   readonly change: number | null;
   readonly types: FieldTypes;
-  /** The values that the database added to new records. */
+  /** The values that the database added to new records. Not each new record has an entry. */
   readonly defaults: DefaultValues[];
-  /** `false` when some values are not in `defaults`, because there are too many. */
+  /**
+   * `false` when some values are not in `defaults`: there are too many, or the server repeats an
+   * earlier answer.
+   */
   readonly defaultsComplete: boolean;
   readonly triggers: TriggerRun[];
 }
@@ -260,11 +265,8 @@ export interface WriteResult {
 /** A record before and after a change. A state is `null` when there is no record. */
 export interface TriedRecord {
   readonly collection: string;
-  /**
-   * A new record has none when the role of the token has rules for single records. It is `null`
-   * when the server gives no id.
-   */
-  readonly id?: Int | null;
+  /** A new record has none when the role of the token has rules for single records. */
+  readonly id?: Int;
   readonly before: RecordValues | null;
   readonly after: RecordValues | null;
 }
@@ -291,8 +293,7 @@ export interface HistoryEntry {
   /** `true` when the change also changed the schema. */
   readonly schema?: boolean;
   readonly collection?: string;
-  /** `null` when the server gives no id. */
-  readonly id?: Int | null;
+  readonly id?: Int;
   /** `"purged"` when somebody removed the values. */
   readonly before?: RecordValues | "purged" | null;
   readonly after?: RecordValues | "purged" | null;
