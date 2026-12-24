@@ -1,0 +1,378 @@
+// The cases of LobsterDB in `conformance`, sent with the client.
+//
+// The README of `tests/conformance` in LobsterDB has the form of a case. The client cannot send
+// each case: it has no way to write a wrong header, for example. Such a case is left out for a
+// reason of `Left`, and the test shows how many. From the answer, a test sees only what the client
+// gives to its caller, so it writes the body again from that.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
+
+import * as sdk from "../src/index.js";
+import { clientFor, realServer } from "./support.js";
+
+const CASES = new URL("../conformance/", import.meta.url);
+const MEMBERS = "name method path token json parts headers raw times answer".split(" ");
+const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split(" ");
+// The client has no operation for these. A new address must be here or in `actionOf`.
+const OTHER_PATHS = "/v1/info /v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
+// All cases of these files are for such an address.
+const OTHER_FILES = ["export", "hidden_schema", "load", "schema"];
+// What the client fills in when the server leaves it out.
+const EMPTY = { types: {}, defaults: [], triggers: [], defaults_complete: true };
+
+/** The client cannot send this case. The message is the reason. */
+class Left extends Error {}
+
+const read = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, CASES), "utf8"));
+const isObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const pathOf = ({ path }) => path.split("?")[0];
+const queryOf = ({ path }) => new URLSearchParams(path.split("?")[1] ?? "");
+
+function only(body, ...names) {
+  if (!Object.keys(body).every((name) => names.includes(name))) {
+    throw new Left("a member that the client never sends");
+  }
+}
+
+/** Takes the header out of the case when it has only another token. */
+function tokenOf(source, tokens) {
+  const headers = source.headers ?? [];
+  const at = headers.findIndex(
+    ([name, value]) => name === "Authorization" && value.startsWith("Bearer lob_"),
+  );
+  if (at >= 0) return headers.splice(at, 1)[0][1].slice("Bearer ".length);
+  if (source.token === undefined) throw new Left("no token");
+  return tokens[source.token];
+}
+
+function param(value) {
+  if (Array.isArray(value)) return value.map(param);
+  if (isObject(value)) return new sdk.Param(value.type, value.value);
+  if (typeof value === "number" && !Number.isInteger(value)) {
+    throw new Left("the client gives this value a type");
+  }
+  return value;
+}
+
+/** Returns the call of the client for a case. The call returns the body, written again. */
+function actionOf(source) {
+  const path = pathOf(source);
+  const { method = "POST", json, headers = [] } = source;
+  if (path === "/v1/file") return fileAction(source, method, Object.fromEntries(headers));
+  if (headers.length) throw new Left("a header that the client never sends");
+  if (method === "POST" && path === "/v1/backup") return (client) => client.backup();
+  if (method !== "POST") throw new Left("another method");
+  if (json === undefined) throw new Left("a body that the client never writes");
+  if (path === "/v1/query") {
+    only(json, "query", "params", "max_rows", "zone");
+    const given = Object.entries(json.params ?? {});
+    // It finds a value that must be left out. A wrong type is an error only in the call.
+    for (const [, value] of given) if (!isObject(value)) param(value);
+    return async (client) => {
+      const params = Object.fromEntries(given.map(([name, value]) => [name, param(value)]));
+      return ofQuery(await client.query(json.query, params, optionsOf(json)));
+    };
+  }
+  if (path === "/v1/write" && json.dry_run) {
+    only(json, "changes", "dry_run");
+    return async (client) => ofDryRun(await client.dryRun(json.changes));
+  }
+  if (path === "/v1/write") {
+    only(json, "changes", "reason");
+    const { changes, ...more } = json;
+    return async (client) => ofWrite(await client.write(changes, more));
+  }
+  if (path === "/v1/history") {
+    only(json, "collection", "id", "change", "before", "limit");
+    const more = { ...json };
+    if (more.id !== undefined) more.id = BigInt(more.id);
+    return async (client) => ofHistory(await client.history(more));
+  }
+  throw new Error(`no rule for the address ${path}`);
+}
+
+function optionsOf({ max_rows: maxRows, zone }) {
+  const more = {};
+  if (maxRows !== undefined) more.maxRows = maxRows;
+  if (zone !== undefined) more.zone = zone;
+  return more;
+}
+
+function fileAction(source, method, headers) {
+  const query = queryOf(source);
+  if ([...query.keys()].join() !== "collection,id,field") {
+    throw new Left("an address that the client never writes");
+  }
+  const place = [query.get("collection"), BigInt(query.get("id")), query.get("field")];
+  const { "Lobster-File-Name": coded, "Content-Type": mediaType, ...others } = headers;
+  if (Object.keys(others).length) throw new Left("a header that the client never sends");
+  if (method === "GET") {
+    return async (client) => {
+      const { name, content } = await client.downloadFile(...place);
+      return { $text: content.toString("utf8"), $name: name };
+    };
+  }
+  if (method !== "PUT" || coded === undefined) throw new Left("a file without a name");
+  const more = { name: decodeURIComponent(coded), content: Buffer.from(source.parts.join("")) };
+  if (mediaType !== undefined) more.mediaType = mediaType;
+  return async (client) => ofChange(await client.uploadFile(...place, more));
+}
+
+// The body, written again from what the client returns.
+
+/** Writes a value as the server does. It also shows that the client gave it the right type. */
+function textOf(value, type) {
+  if (value === null) return null;
+  if (type === "int" || type.startsWith("link ")) {
+    assert.ok(typeof value === "bigint" || Number.isSafeInteger(value), type);
+    return String(value);
+  }
+  if (type === "decimal" || type.startsWith("money ")) assert.equal(typeof value, "string", type);
+  return value;
+}
+
+const withoutNull = (body) =>
+  Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null));
+
+function ofQuery({ columns, types, rows, stats }) {
+  const { elapsedUs, ...more } = stats;
+  return {
+    columns: [...columns],
+    types: [...types],
+    rows: rows.map((row) => row.map((value, at) => textOf(value, types[at]))),
+    stats: withoutNull({ ...more, elapsed_us: elapsedUs }),
+  };
+}
+
+function ofEntries(entries, types, collection) {
+  return entries.map((source) => {
+    const entry = { ...source };
+    if (![undefined, null].includes(entry.id)) entry.id = textOf(entry.id, "int");
+    const fields = types[entry.collection ?? collection] ?? {};
+    for (const state of ["before", "after", "record"]) {
+      if (!isObject(entry[state])) continue;
+      const values = Object.entries(entry[state]);
+      entry[state] = Object.fromEntries(
+        values.map(([name, value]) => [name, textOf(value, fields[name] ?? "")]),
+      );
+    }
+    return entry;
+  });
+}
+
+const ofChange = (change) => withoutNull({ committed: true, change });
+
+function ofWrite({ insertedIds, change, types, defaults, defaultsComplete, triggers }) {
+  return {
+    ...ofChange(change),
+    inserted_ids: insertedIds.map((id) => textOf(id, "int")),
+    types,
+    defaults: ofEntries(defaults, types),
+    defaults_complete: defaultsComplete,
+    triggers,
+  };
+}
+
+function ofDryRun({ types, records, more, triggers }) {
+  const body = { types, records: ofEntries(records, types), more, triggers };
+  return { ...body, committed: false, dry_run: true };
+}
+
+function ofHistory({ types, entries, more }) {
+  // For one record, the entries do not have its collection, but `types` has only that one.
+  const names = Object.keys(types);
+  const collection = names.length === 1 ? names[0] : undefined;
+  return { types, changes: ofEntries(entries, types, collection), more };
+}
+
+function ofError(error) {
+  const server = error.serverMessage();
+  assert.ok(server, `the client has no message of the server: ${error}`);
+  const { message, hint, position, start, end } = server;
+  return { error: withoutNull({ code: error.code, message, hint, position, start, end }) };
+}
+
+// The comparison.
+
+function fits(wanted, got, isPart) {
+  if (wanted === "$any") return true;
+  if (wanted === "$count") return Number.isSafeInteger(got) && got >= 0;
+  if (wanted === "$text") return typeof got === "string" && got !== "";
+  if (Array.isArray(wanted)) {
+    const isSame = Array.isArray(got) && got.length === wanted.length;
+    return isSame && wanted.every((value, at) => fits(value, got[at], isPart));
+  }
+  if (isObject(wanted)) {
+    if (!isObject(got)) return false;
+    const names = Object.keys(wanted);
+    if (!isPart && names.length !== Object.keys(got).length) return false;
+    return names.every((name) => Object.hasOwn(got, name) && fits(wanted[name], got[name], isPart));
+  }
+  return wanted === got;
+}
+
+/** Leaves out what is the same as a missing member for the client. */
+function filled(body) {
+  const isSame = (name, value) =>
+    // `state` is a draft, and the client does not give it to its caller.
+    name === "state" || (name in EMPTY && isDeepStrictEqual({ ...value }, { ...EMPTY[name] }));
+  return Object.fromEntries(Object.entries(body).filter(([name, value]) => !isSame(name, value)));
+}
+
+function hasPath(body, path) {
+  let part = body;
+  for (const name of path.split(".")) {
+    if (!isObject(part) || !Object.hasOwn(part, name)) return false;
+    part = part[name];
+  }
+  return true;
+}
+
+function kindOf(status) {
+  if ([401, 403].includes(status)) return sdk.AuthError;
+  if ([429, 503].includes(status)) return sdk.BusyError;
+  return status < 500 ? sdk.RequestError : sdk.ServerError;
+}
+
+function problems(wanted, status, body) {
+  const found = [];
+  const check = (isRight, what) => isRight || found.push(what);
+  check(status === wanted.status, "status");
+  check(wanted.code === undefined || body.error?.code === wanted.code, "code");
+  check(!wanted.json || fits(filled(wanted.json), filled(body), false), "json");
+  check(!wanted.has || fits(wanted.has, body, true), "has");
+  check(wanted.text === undefined || body.$text === wanted.text, "text");
+  for (const path of wanted.lacks ?? []) check(!hasPath(body, path), `it has ${path}`);
+  const name = wanted.headers?.["content-disposition"]?.split("''")[1];
+  check(!name || body.$name === decodeURIComponent(name), "the name of the file");
+  return found;
+}
+
+/** The error can repeat the id that the client sent. */
+function withoutId(source, body) {
+  const id = source.json?.changes?.[0]?.id ?? queryOf(source).get("id");
+  const text = JSON.stringify(body);
+  return id ? text.replace(new RegExp(`(record|orders) ${id}(?![0-9])`, "g"), "$1 $id") : text;
+}
+
+/** Starts a server with the data of `setup.json`. Returns a function for its clients. */
+async function start(t, flags, more) {
+  const setup = read("setup");
+  const server = await realServer(t, { flags: [...setup.options, ...flags] });
+  await clientFor(t, server).write([...setup.changes, ...more]);
+  assert.equal(setup.tokens.admin, "admin");
+  const tokens = { admin: server.token };
+  for (const [name, role] of Object.entries(setup.tokens)) {
+    tokens[name] ??= await server.addToken(name, role);
+  }
+  const clients = new Map();
+  return (source) => {
+    const token = tokenOf(source, tokens);
+    // Without a repeat, each case is one request.
+    if (!clients.has(token)) clients.set(token, clientFor(t, server, { retries: 0 }, token));
+    return clients.get(token);
+  };
+}
+
+function prepare(source, clientOf) {
+  if (source.raw) throw new Left("raw");
+  if (OTHER_PATHS.includes(pathOf(source))) throw new Left("no operation for the address");
+  // The client sends a value of its own, and compares it.
+  source.headers = (source.headers ?? []).filter(
+    ([name, value]) => name !== "Lobster-Request-Check" || !/^[0-9a-f]{32}$/.test(value),
+  );
+  // First the token, which takes its header out of the case.
+  const client = clientOf(source);
+  return { client, action: actionOf(source) };
+}
+
+async function send(client, { name, answer }, action) {
+  try {
+    return { status: 200, body: await action(client) };
+  } catch (error) {
+    if (error instanceof sdk.ConfigError) {
+      // The client saw the problem before the server, which must refuse it too.
+      assert.ok([400, 413].includes(answer.status), name);
+      return { status: answer.status, body: null };
+    }
+    if (!(error instanceof sdk.LobsterError)) throw error;
+    assert.notEqual(error.status, null, `${name}: ${error}`);
+    assert.equal(error.constructor, kindOf(error.status), name);
+    return { status: error.status, body: ofError(error) };
+  }
+}
+
+async function check(t, name) {
+  const { cases, options = [], other } = read(name);
+  const clientOf = await start(t, options, []);
+  const otherOf = other && (await start(t, options, other));
+  const earlier = new Map();
+  const counts = {};
+  const count = (what) => {
+    counts[what] = (counts[what] ?? 0) + 1;
+  };
+  const failures = [];
+  for (const source of cases) {
+    const { answer, times = 1 } = source;
+    assert.ok(Object.keys(source).every((member) => MEMBERS.includes(member)), source.name);
+    assert.ok(Object.keys(answer).every((member) => ANSWER_MEMBERS.includes(member)), source.name);
+    // The second server needs the case as it was.
+    const copy = structuredClone(source);
+    let ready;
+    try {
+      ready = prepare(source, clientOf);
+    } catch (error) {
+      if (!(error instanceof Left)) throw error;
+      count(error.message);
+      continue;
+    }
+    let got;
+    for (let at = 0; at < times; at += 1) got = await send(ready.client, source, ready.action);
+    count(got.body ? "sent" : "refused by the client");
+    const wrong = got.body ? problems(answer, got.status, got.body) : [];
+    const text = withoutId(source, got.body);
+    if ((earlier.get(answer.same_as) ?? text) !== text) wrong.push("not the same as earlier");
+    if (otherOf && !isDeepStrictEqual(await send(otherOf(copy), source, ready.action), got)) {
+      wrong.push("hidden data changes the answer");
+    }
+    earlier.set(source.name, text);
+    const { status, body } = got;
+    if (wrong.length) {
+      failures.push(`${source.name}: ${wrong.join("; ")}\n    ${status} ${JSON.stringify(body)}`);
+    }
+  }
+  t.diagnostic(`${name}: ${JSON.stringify(counts)}`);
+  assert.equal(failures.length, 0, `${name}.json\n${failures.join("\n")}`);
+  assert.ok(counts.sent || name === "connection");
+}
+
+const files = readdirSync(CASES).filter((file) => file.endsWith(".json"));
+
+// The folder also has other files, so it can be there without a case.
+test("the repository has the cases", () => assert.ok(files.length > 1, "no cases"));
+
+test("the copy of the cases has no damage", () => {
+  const lines = readFileSync(new URL("SHA256SUMS", CASES), "utf8").trimEnd().split("\n");
+  assert.ok(lines.length > files.length);
+  for (const line of lines) {
+    const [digest, name] = line.split("  ");
+    const data = readFileSync(new URL(name, CASES));
+    assert.equal(createHash("sha256").update(data).digest("hex"), digest, name);
+  }
+});
+
+for (const name of files.map((file) => file.slice(0, -".json".length)).sort()) {
+  if (name === "setup") continue;
+  if (OTHER_FILES.includes(name)) {
+    test(`${name}.json is for an address that the client does not have`, () => {
+      assert.ok(read(name).cases.some((source) => OTHER_PATHS.includes(pathOf(source))));
+    });
+  } else {
+    test(`${name}.json`, (t) => check(t, name));
+  }
+}

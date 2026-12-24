@@ -1,0 +1,166 @@
+// The compiler checks this file, and nothing runs it. Each line after `@ts-expect-error` must fail.
+
+import * as sdk from "lobsterdb";
+import { Client, Param, type Change, type Value } from "lobsterdb";
+
+type Is<T, A> = T extends A ? 1 : 2;
+type Same<A, B> = (<T>() => Is<T, A>) extends <T>() => Is<T, B> ? true : false;
+function same<A, B>(_: Same<A, B>): void {}
+
+interface Product {
+  name: string;
+  price: string;
+}
+
+const signal = new AbortController().signal;
+const client = new Client("https://db.example.com", "token", {
+  ca: "authority",
+  timeout: 1,
+  fileTimeout: 1,
+  connectTimeout: 1,
+  retries: 0,
+  maxConnections: 1,
+  reuseConnections: false,
+  maxValues: 1000,
+});
+
+export async function good(): Promise<void> {
+  const params = { a: 1, b: 2n ** 60n, c: null, d: new Date(), e: ["x", 1], f: true };
+  const plain = await client.query("products", params, { maxRows: 5n, zone: "UTC", signal });
+  same<typeof plain.rows, Value[][]>(true);
+  same<ReturnType<typeof plain.records>, Record<string, Value>[]>(true);
+  const typed = await client.query<Product>("products", { p: new Param("money EUR", "1.50") });
+  same<ReturnType<typeof typed.records>, Product[]>(true);
+  same<typeof typed.stats.plan, string | null>(true);
+  const changes: Change[] = [
+    { op: "insert", collection: "products", record: { name: "Lamp", at: new Date(), n: 1n } },
+    { op: "update", collection: "products", id: 1n, record: { tags: ["a", { b: null }] } },
+    { op: "delete", collection: "products", id: "9007199254740993" },
+    { op: "undo", change: 3 },
+    { op: "create_collection", collection: "a", fields: [{ name: "n", type: "int" }] },
+    { op: "remove_history" },
+  ];
+  const saved = await client.write(changes, { reason: "x", timeout: 5, signal });
+  same<typeof saved.insertedIds, (number | bigint | null)[]>(true);
+  same<(typeof saved.defaults)[0]["id"], number | bigint>(true);
+  same<typeof saved.change, number | null>(true);
+  const tried = await client.dryRun(changes);
+  same<(typeof tried.records)[0]["after"], sdk.RecordValues | null>(true);
+  const page = await client.history({ collection: "products", id: 1, limit: 5 });
+  same<typeof page.entries, sdk.HistoryEntry[]>(true);
+  for await (const entry of client.iterateHistory({ pageSize: 5 })) {
+    same<typeof entry, sdk.HistoryEntry>(true);
+  }
+  const file = { name: "a.txt", content: new Uint8Array(1), mediaType: "text/plain" };
+  same<number | null, Awaited<ReturnType<typeof client.uploadFile>>>(true);
+  await client.uploadFile("products", 1, "manual", file);
+  const inMemory = await client.downloadFile("products", 1, "manual");
+  same<typeof inMemory.content, Uint8Array>(true);
+  const inFile = await client.downloadFile("products", 1, "manual", { to: "x", timeout: 1 });
+  same<typeof inFile.content, null>(true);
+  same<sdk.BackupResult, Awaited<ReturnType<typeof client.backup>>>(true);
+  same<[string, boolean, boolean], [Text, Flag, Flag]>(true);
+  await using other = new Client("http://127.0.0.1:7600", "token");
+  await other.close();
+}
+type Text = Awaited<ReturnType<typeof client.describe>>;
+type Flag = Awaited<ReturnType<typeof client.health>> | Awaited<ReturnType<typeof client.ready>>;
+
+export function errors(error: unknown): string | null {
+  if (error instanceof sdk.UnknownOutcomeError) return error.reason;
+  if (error instanceof sdk.LobsterError) {
+    same<typeof error.status, number | null>(true);
+    const said = error.serverMessage();
+    same<typeof said, sdk.ServerMessage | null>(true);
+    const place = said?.placeIn("products") ?? null;
+    same<typeof place, [start: number, end: number] | null>(true);
+    return `${error.code} ${error.operation} ${error.detail} ${error.requestId} ${said?.hint}`;
+  }
+  const kinds: (typeof sdk.LobsterError)[] = [
+    sdk.AuthError,
+    sdk.BusyError,
+    sdk.ConfigError,
+    sdk.ConnectionFailed,
+    sdk.ProtocolError,
+    sdk.RequestAborted,
+    sdk.RequestError,
+    sdk.RequestTimeout,
+    sdk.ServerError,
+  ];
+  return String(kinds.length);
+}
+
+/** Each kind stays a kind of its own, so that one `instanceof` does not hide the next one. */
+export function kindOf(error: sdk.LobsterError): string {
+  if (error instanceof sdk.AuthError) return "auth";
+  if (error instanceof sdk.BusyError) return `busy ${error.code}`;
+  if (error instanceof sdk.RequestAborted) return `stopped ${error.code}`;
+  if (error instanceof sdk.UnknownOutcomeError) return `open ${error.reason}`;
+  return error.code;
+}
+
+export async function bad(): Promise<void> {
+  // @ts-expect-error A token is necessary.
+  new Client("https://db.example.com");
+  // @ts-expect-error No option turns the check of the certificate off.
+  new Client("https://db.example.com", "token", { rejectUnauthorized: false });
+  // @ts-expect-error A time is a number.
+  new Client("https://db.example.com", "token", { timeout: "5s" });
+  // @ts-expect-error The options have no null.
+  new Client("https://db.example.com", "token", { ca: null });
+  // @ts-expect-error The name is maxRows.
+  await client.query("products", {}, { max_rows: 5 });
+  // @ts-expect-error The query is a text.
+  await client.query(5);
+  // @ts-expect-error A value must not be undefined.
+  await client.query("products", { a: undefined });
+  // @ts-expect-error An object has no type of LobsterDB.
+  await client.query("products", { a: {} });
+  // @ts-expect-error A list has no lists in it.
+  await client.query("products", { a: [[1]] });
+  // @ts-expect-error A parameter has no type "json".
+  new Param("json", "{}");
+  // @ts-expect-error There is no such type.
+  new Param("number", 1);
+  // @ts-expect-error The changes are a list.
+  await client.write({ op: "delete", collection: "products", id: 1 });
+  // @ts-expect-error An insert needs a record.
+  await client.write([{ op: "insert", collection: "products" }]);
+  // @ts-expect-error A delete needs an id.
+  await client.write([{ op: "delete", collection: "products" }]);
+  // @ts-expect-error There is no such operation.
+  await client.write([{ op: "drop", collection: "products" }]);
+  // @ts-expect-error A value must not be undefined.
+  await client.write([{ op: "insert", collection: "products", record: { name: undefined } }]);
+  // @ts-expect-error A value must not be a function.
+  await client.write([{ op: "insert", collection: "products", record: { name: () => 1 } }]);
+  // @ts-expect-error A test run has no reason.
+  await client.dryRun([], { reason: "x" });
+  // @ts-expect-error The id is a whole number.
+  await client.history({ collection: "products", id: "1" });
+  // @ts-expect-error A file needs a name.
+  await client.uploadFile("products", 1, "manual", { content: new Uint8Array(1) });
+  // @ts-expect-error The content is bytes.
+  await client.uploadFile("products", 1, "manual", { name: "a", content: "text" });
+  const { rows, columns } = await client.query("products");
+  // @ts-expect-error A value of an answer has no known type.
+  const text: string = rows[0]![0];
+  // @ts-expect-error The answer does not change.
+  columns[0] = text;
+  const file = await client.downloadFile("products", 1, "manual", { to: "x" });
+  // @ts-expect-error With "to", there is no content.
+  file.content.length;
+  const saved = await client.write([]);
+  // @ts-expect-error A large id is a bigint.
+  const id: number = saved.insertedIds[0]!;
+  // @ts-expect-error The server can give no id.
+  await client.downloadFile("products", saved.insertedIds[0], "manual");
+  // @ts-expect-error The number of the change can be missing.
+  id.toFixed(saved.change);
+  // @ts-expect-error Only the package makes its results.
+  new sdk.Result();
+  // @ts-expect-error Only the package makes its errors.
+  new sdk.LobsterError("x");
+  // @ts-expect-error The client does not show its token.
+  client.token;
+}

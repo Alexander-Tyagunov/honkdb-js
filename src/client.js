@@ -1,0 +1,257 @@
+// The client: its operations and its connections.
+
+import { open, unlink } from "node:fs/promises";
+import { inspect } from "node:util";
+
+import { Call } from "./call.js";
+import { Transport } from "./connection.js";
+import { asDownload, nextPage } from "./decode.js";
+import { BusyError, ConfigError, ConnectionFailed, RequestTimeout } from "./errors.js";
+import * as requests from "./requests.js";
+import * as settings from "./settings.js";
+import { sleep, waitFor } from "./wait.js";
+
+const OPTIONS = [
+  "ca",
+  "timeout",
+  "fileTimeout",
+  "connectTimeout",
+  "retries",
+  "maxConnections",
+  "reuseConnections",
+  "maxValues",
+];
+
+export class Client {
+  // Private fields, because a log, a copy and JSON show all others.
+  #endpoint;
+  #secret;
+  #limits;
+  #transport;
+  #busy = 0;
+  #waiting = [];
+
+  /**
+   * The client uses a connection again. With `reuseConnections: false`, it opens a new one for each
+   * request, which is slower.
+   */
+  constructor(url, token, options) {
+    settings.refuseBrowser();
+    settings.refuseOldNode();
+    const found = settings.readAccess(url, token, options, OPTIONS);
+    // A tool for errors can show the variables of this function when it throws. With a default
+    // value for a parameter, `arguments` would keep what the variables had before.
+    url = null;
+    token = null;
+    options = null;
+    if (found.error) throw found.error;
+    const {
+      ca,
+      timeout = 45_000,
+      fileTimeout = 150_000,
+      connectTimeout = 5000,
+      retries = 2,
+      maxConnections = 10,
+      reuseConnections = true,
+      maxValues = 2_000_000,
+    } = found.values;
+    this.#secret = found.secret;
+    this.#endpoint = found.endpoint;
+    const secureContext = settings.readTls(ca, this.#endpoint.isTls);
+    this.#limits = {
+      timeout: settings.checkTime(timeout),
+      fileTimeout: settings.checkTime(fileTimeout, "fileTimeout"),
+      connectTimeout: settings.checkTime(connectTimeout, "connectTimeout"),
+      retries: settings.checkCount(retries, "retries", 0, 5),
+      maxConnections: settings.checkCount(maxConnections, "maxConnections", 1, 256),
+      reuseConnections: settings.checkFlag(reuseConnections, "reuseConnections"),
+      maxValues: settings.checkCount(maxValues, "maxValues", 1000, 20_000_000),
+    };
+    this.#transport = new Transport(this.#endpoint, secureContext, this.#limits);
+    Object.freeze(this);
+  }
+
+  query(text, params, options) {
+    return this.#start("query", options, ["maxRows", "zone"], (more) =>
+      requests.query(text, params, more),
+    );
+  }
+
+  write(changes, options) {
+    return this.#start("write", options, ["reason"], (more) => requests.write(changes, more));
+  }
+
+  dryRun(changes, options) {
+    return this.#start("dryRun", options, [], () => requests.dryRun(changes));
+  }
+
+  describe(options) {
+    return this.#start("describe", options, [], requests.describe);
+  }
+
+  history(options) {
+    const names = ["collection", "id", "change", "before", "limit"];
+    return this.#start("history", options, names, requests.history);
+  }
+
+  async *iterateHistory(options = {}) {
+    const { pageSize = 100, ...more } = settings.checkNames(
+      options,
+      ["pageSize", "timeout", "signal"],
+      "history",
+    );
+    let before;
+    for (;;) {
+      const { entries } = await this.history({ ...more, before, limit: pageSize });
+      if (!entries.length) return;
+      yield* entries;
+      before = nextPage(entries, before);
+    }
+  }
+
+  uploadFile(collection, id, field, options) {
+    const names = ["name", "content", "mediaType"];
+    return this.#start("uploadFile", options, names, (more) =>
+      requests.uploadFile(collection, id, field, more),
+    );
+  }
+
+  async downloadFile(collection, id, field, options) {
+    const make = () => requests.downloadFile(collection, id, field);
+    if (options?.to === undefined) {
+      return asDownload(await this.#start("downloadFile", options, ["to"], make));
+    }
+    const { to } = options;
+    let file = null;
+    try {
+      // An existing file or link is an error. Only this user can read the new one.
+      file = await open(to, "wx", 0o600);
+    } catch (error) {
+      const code = error.code === "EEXIST" ? "file_exists" : "cannot_write";
+      throw new ConfigError(code, { operation: "downloadFile" });
+    }
+    let isDone = false;
+    try {
+      const download = await this.#start("downloadFile", options, ["to"], make);
+      try {
+        await file.writeFile(download.content);
+      } catch {
+        throw new ConfigError("cannot_write", { operation: "downloadFile" });
+      }
+      isDone = true;
+      return asDownload({ ...download, content: null });
+    } finally {
+      await file.close().catch(() => {});
+      if (!isDone) await unlink(to).catch(() => {});
+    }
+  }
+
+  backup(options) {
+    return this.#start("backup", options, [], requests.backup);
+  }
+
+  health(options) {
+    return this.#isUp("health", options);
+  }
+
+  ready(options) {
+    return this.#isUp("ready", options);
+  }
+
+  /** Closes the connections. Running operations finish first. */
+  async close() {
+    this.#transport.close();
+  }
+
+  [Symbol.asyncDispose]() {
+    return this.close();
+  }
+
+  toJSON() {
+    return { url: this.#endpoint.origin };
+  }
+
+  [inspect.custom]() {
+    return `Client { url: '${this.#endpoint.origin}' }`;
+  }
+
+  async #isUp(operation, options) {
+    try {
+      return await this.#start(operation, options, [], () => requests.isUp(operation));
+    } catch (error) {
+      // For a look at the server, these errors mean "no".
+      if ([BusyError, ConnectionFailed, RequestTimeout].some((Kind) => error instanceof Kind)) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async #start(operation, options = {}, names, make) {
+    const all = [...names, "timeout", "signal"];
+    const { timeout, signal, ...more } = settings.checkNames(options, all, operation);
+    const call = new Call(make(more), { timeout, signal }, this.#limits);
+    try {
+      for (;;) {
+        const { value, wait } = await this.#attempt(call);
+        if (wait === undefined) return value;
+        try {
+          await sleep(call.signal, wait);
+        } catch (error) {
+          call.failed(error);
+        }
+      }
+    } finally {
+      call.stop();
+    }
+  }
+
+  async #attempt(call) {
+    const answer = call.answer();
+    try {
+      await this.#enter(call.signal);
+      try {
+        await this.#exchange(call, answer);
+      } finally {
+        this.#leave();
+      }
+    } catch (error) {
+      return call.failed(error);
+    }
+    return call.finish(answer);
+  }
+
+  /** Waits for a place, so that there are never more than `maxConnections` connections. */
+  async #enter(signal) {
+    if (this.#busy < this.#limits.maxConnections) {
+      this.#busy += 1;
+      return;
+    }
+    await waitFor(signal, (resolve) => {
+      this.#waiting.push(resolve);
+      return () => this.#waiting.splice(this.#waiting.indexOf(resolve), 1);
+    });
+  }
+
+  #leave() {
+    const next = this.#waiting.shift();
+    // The next one takes over this place.
+    if (next) next();
+    else this.#busy -= 1;
+  }
+
+  #exchange(call, answer) {
+    const { request, signal } = call;
+    const { method, path, body } = request;
+    const { authority } = this.#endpoint;
+    // A function, because the variables of the transport must not have the token.
+    const headers = () => requests.headersOf(request, authority, this.#secret, answer.check);
+    return this.#transport.exchange(signal, { method, path, headers, body }, answer, {
+      sending: () => {
+        call.wasSent = true;
+      },
+      accept: (complete) => call.accept(complete),
+      needsNew: call.needsNew,
+    });
+  }
+}

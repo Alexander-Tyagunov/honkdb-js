@@ -1,0 +1,189 @@
+// One operation with its attempts: which errors there are, and when to try again.
+
+import { randomBytes } from "node:crypto";
+
+import { readServerError, requestIdOf } from "./decode.js";
+import {
+  AuthError,
+  BusyError,
+  ConnectionFailed,
+  LobsterError,
+  ProtocolError,
+  RequestAborted,
+  RequestError,
+  RequestTimeout,
+  ServerError,
+  UnknownOutcomeError,
+} from "./errors.js";
+import { Answer, CHECK_FAILED } from "./connection.js";
+import { checkSignal, checkTime } from "./settings.js";
+
+const MAX_WAIT = 10_000;
+
+function refusal({ operation }, answer) {
+  const { status } = answer;
+  let { code, message } = readServerError(answer);
+  let Kind = ServerError;
+  if (status < 400) {
+    // Also the error for a redirect, which could take the token to another server.
+    Kind = ProtocolError;
+    code = status >= 300 ? "redirect_refused" : null;
+  } else if (status === 401 || status === 403) {
+    Kind = AuthError;
+    code ??= status === 401 ? "unauthorized" : null;
+  } else if (status === 408) {
+    Kind = RequestTimeout;
+    code ??= "request_timeout";
+  } else if (status === 429 || status === 503) {
+    Kind = BusyError;
+    code ??= status === 429 ? "rate_limited" : null;
+  } else if (status < 500) {
+    Kind = RequestError;
+  } else if (status === 507) {
+    code ??= "disk_full";
+  }
+  return new Kind(code, { operation, status, requestId: requestIdOf(answer), server: message });
+}
+
+/**
+ * Is it an error of LobsterDB that says that nothing was saved? A proxy between the client and the
+ * server can send the same status after the server saved the data, so the status is not sufficient.
+ */
+function saysNotSaved(answer) {
+  const { code } = readServerError(answer);
+  if (code === null || !answer.headers.has("lobster-api-version")) return false;
+  const { status } = answer;
+  // With this code, another request with the same key can still save the data.
+  if (status >= 400 && status < 500) return code !== "in_progress";
+  return (status === 503 && code === "busy") || (status === 507 && code === "disk_full");
+}
+
+/** Gives an error of this package the name of its operation, when it has none. */
+function inOperation(source, operation) {
+  // Any other error comes from an answer that this package did not expect. After a write, the
+  // caller must also then get an error that says that the data is perhaps saved.
+  const isKnown = source instanceof LobsterError;
+  const unread = "the answer is not readable";
+  const error = isKnown ? source : new ProtocolError(null, { detail: unread });
+  if (error.operation) return error;
+  const { code, status, detail, requestId } = error;
+  return new error.constructor(code, {
+    operation,
+    status,
+    detail,
+    requestId,
+    server: error.serverMessage(),
+  });
+}
+
+/** Decides if there is another attempt. Use `stop` when the operation is over. */
+export class Call {
+  wasSent = false;
+  /** After an answer to another request, the next attempt opens a connection of its own. */
+  needsNew = false;
+  #controller = new AbortController();
+  #end;
+  #timer;
+  #outer;
+  #onAbort;
+  #retries;
+  #count = 0;
+  #maxValues;
+  #reuse;
+  #value;
+
+  constructor(request, { timeout, signal }, limits) {
+    this.request = request;
+    const usual = request.isFile ? limits.fileTimeout : limits.timeout;
+    const time = timeout === undefined ? usual : checkTime(timeout);
+    this.#outer = checkSignal(signal);
+    const most = request.isLook ? 1 : limits.retries;
+    this.#retries = request.canRetry ? Math.min(most, limits.retries) : 0;
+    this.#maxValues = limits.maxValues;
+    this.#reuse = limits.reuseConnections;
+    this.#end = performance.now() + time;
+    this.#timer = setTimeout(() => this.#controller.abort(new RequestTimeout()), time);
+    // The reason of the caller stays out of the error, because it can be any value.
+    this.#onAbort = () => this.#controller.abort(new RequestAborted());
+    if (this.#outer?.aborted) this.#onAbort();
+    else this.#outer?.addEventListener("abort", this.#onAbort, { once: true });
+  }
+
+  /** It comes when the time is over or when the caller stops the operation. */
+  get signal() {
+    return this.#controller.signal;
+  }
+
+  stop() {
+    clearTimeout(this.#timer);
+    this.#outer?.removeEventListener("abort", this.#onAbort);
+  }
+
+  answer() {
+    // A new value for each attempt. Thus a late answer to the last one does not fit either.
+    const check = randomBytes(16).toString("hex");
+    return new Answer(this.request.maxAnswer, this.#maxValues, check);
+  }
+
+  /**
+   * Reads the value of the answer. Returns `true` if the answer is from LobsterDB and its
+   * connection can have another request.
+   */
+  accept(answer) {
+    if (answer.status !== 200) return readServerError(answer).code !== null && this.#reuse;
+    this.#value = this.request.decode(answer);
+    return this.#reuse;
+  }
+
+  /** Returns `{ value }`, or `{ wait }` with the time until the next attempt, or throws. */
+  finish(answer) {
+    const { request } = this;
+    if (answer.status === 200) return { value: this.#value };
+    const error = refusal(request, answer);
+    if (request.changesData && !saysNotSaved(answer)) throw this.#unknown(error);
+    if (![429, 503].includes(answer.status) || request.isLook) throw error;
+    return this.#wait(error, answer.headers.get("retry-after"));
+  }
+
+  /** Returns `{ wait }` with the time until the next attempt, or throws. */
+  failed(source) {
+    const error = inOperation(source, this.request.operation);
+    if (this.request.changesData && this.wasSent) throw this.#unknown(error);
+    if (error.code === CHECK_FAILED && !this.needsNew) {
+      this.needsNew = true;
+      return this.#wait(error);
+    }
+    if (!(error instanceof ConnectionFailed) || error.code === "certificate_refused") throw error;
+    if (this.request.isLook) {
+      // The server can close an idle connection at any time. Thus only a request that went out gets
+      // another attempt, and not one that found no server.
+      if (!this.wasSent) throw error;
+      this.needsNew = true;
+    }
+    return this.#wait(error);
+  }
+
+  #unknown(error) {
+    const { operation } = this.request;
+    if (error instanceof RequestAborted) {
+      return new RequestAborted(UnknownOutcomeError.defaultCode, { operation });
+    }
+    return new UnknownOutcomeError(null, {
+      operation,
+      status: error.status,
+      detail: error.code,
+      requestId: error.requestId,
+      server: error.serverMessage(),
+    });
+  }
+
+  #wait(error, retryAfter = "") {
+    if (this.#count >= this.#retries) throw error;
+    let wait = Math.random() * 100 * 2 ** this.#count;
+    // All waiting clients get the same number, so each adds its own part.
+    if (/^[0-9]{1,6}$/.test(retryAfter)) wait += Number(retryAfter) * 1000;
+    if (wait > MAX_WAIT || wait >= this.#end - performance.now()) throw error;
+    this.#count += 1;
+    return { wait };
+  }
+}
