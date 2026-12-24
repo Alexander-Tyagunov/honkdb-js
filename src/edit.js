@@ -15,17 +15,23 @@ import { checkSignal, checkTime } from "./settings.js";
 import { sleep } from "./wait.js";
 
 const MAX_RUNS = 5;
-const NAME = /^[\p{L}_][\p{L}\p{M}\p{N}_]*$/u;
-// LobsterQuery gives these words a meaning, also in capital letters.
-const RESERVED = new Set("id and or not in contains starts_with true false null desc".split(" "));
+// LobsterQuery has no quotes for a name, so only these texts can go into a query. The list has each
+// control character and each white space of Unicode. The server decides about all other letters.
+const ASCII = String.raw`\0-\/:-@\[-^\x60{-\x7f`;
+const OTHERS = String.raw`\x80-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ud800-\udfff`;
+const NAME = new RegExp(`^(?![0-9])[^${ASCII}${OTHERS}]+$`, "u");
+// These words are something else than a name in their place of the query. Without the flag "u", a
+// letter outside ASCII is never the same as one of ASCII.
+const NO_COLLECTION = /^(?:select|from)$/i;
+const NO_FIELD = /^(?:not|true|false|null)$/i;
 
-/** Can this be the name of a collection or a field? Such a name cannot change a query. */
-function isName(value) {
-  if (typeof value !== "string" || !NAME.test(value) || RESERVED.has(value.toLowerCase())) {
-    return false;
-  }
+/** Does the query read this text as one name, and as nothing else? */
+function isName(value, refused) {
+  if (typeof value !== "string" || !NAME.test(value) || refused.test(value)) return false;
   return Buffer.byteLength(value) <= 100;
 }
+
+const isField = (value) => value !== "id" && isName(value, NO_FIELD);
 
 function refuse(detail) {
   throw new ConfigError(null, { operation: "edit", detail });
@@ -56,15 +62,13 @@ export class Edit {
   constructor({ collection, id, fields, change }, { reason, timeout, signal }, usual) {
     this.#end = performance.now() + (timeout === undefined ? usual : checkTime(timeout));
     this.#signal = checkSignal(signal);
-    if (!isName(collection)) refuse("this is not the name of a collection");
+    if (!isName(collection, NO_COLLECTION)) refuse("edit cannot use this name of a collection");
     if (!Array.isArray(fields) || !fields.length) {
       refuse("fields must be a list with at least one name");
     }
     // A copy, because the caller can change the list while the client waits.
     this.#fields = Array.from(fields);
-    if (!this.#fields.every(isName)) {
-      refuse("fields has a text that is not the name of a field, or it has id");
-    }
+    if (!this.#fields.every(isField)) refuse("fields has a name that edit cannot use");
     if (new Set(this.#fields).size !== this.#fields.length) {
       refuse("fields has the same name two times");
     }
@@ -85,15 +89,18 @@ export class Edit {
 
   read() {
     // The names were checked. The id is a value, so it goes into the parameters.
-    const text = `${this.#collection} | where id = $id | select ${this.#fields.join(", ")}`;
+    const names = ["id", ...this.#fields].join(", ");
+    const text = `${this.#collection} | where id = $id | select ${names}`;
     const query = requests.query(text, { id: this.#id }, { maxRows: 1 });
     return { ...query, operation: "edit", decode: (answer) => this.#decode(answer) };
   }
 
   #decode(answer) {
     const { columns, types, rows } = decodeResult(answer);
-    const isSame = columns.length === this.#fields.length;
-    if (!isSame || !columns.every((name, at) => name === this.#fields[at]) || rows.length > 1) {
+    const names = ["id", ...this.#fields];
+    const isSame =
+      columns.length === names.length && columns.every((name, at) => name === names[at]);
+    if (!isSame || rows.length > 1 || rows.some(([id]) => String(id) !== String(this.#id))) {
       throw new ProtocolError(null, { detail: "the answer has not the fields of one record" });
     }
     const read = { types, row: rows[0], sources: rows.length ? sourcesOf(answer) : null };
@@ -105,7 +112,9 @@ export class Edit {
     if (!sources) throw new RequestError("record_not_found", { operation: "edit" });
     const values = Object.create(null);
     const expected = Object.create(null);
-    this.#fields.forEach((name, at) => {
+    this.#fields.forEach((name, place) => {
+      // The first value is the id.
+      const at = place + 1;
       if (!requests.PARAM_TYPE.test(types[at]) || !JSON.isRawJSON(sources[at])) {
         refuse(`edit cannot compare the field ${name}, because of its type`);
       }
