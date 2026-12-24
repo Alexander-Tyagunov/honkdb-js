@@ -14,6 +14,7 @@ import {
   clientFor,
   fails,
   falseServer,
+  isQuery,
   MARKER,
   OK,
   shown,
@@ -226,7 +227,7 @@ test("a request that is too large or has no JSON form is not sent", async (t) =>
 });
 
 test("SDK-08: the token is only in its header, and there is no Origin", async (t) => {
-  const reply = (request) => (request.includes("query") ? OK : answer(Buffer.from("ok\n")));
+  const reply = (request) => (isQuery(request, "things") ? OK : answer(Buffer.from("ok\n")));
   const server = await falseServer(t, reply);
   const client = clientFor(t, server);
   await client.query("things");

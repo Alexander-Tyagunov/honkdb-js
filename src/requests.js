@@ -196,26 +196,48 @@ export function history({ collection, id, change, before, limit }) {
 // With this media type, the server looks at the ending of the name.
 const UNKNOWN_TYPE = "application/octet-stream";
 
+// The getters of JavaScript itself, for the true kind and size of an array.
+const TYPED = Object.getPrototypeOf(Uint8Array.prototype);
+const kindOf = Object.getOwnPropertyDescriptor(TYPED, Symbol.toStringTag).get;
+const sizeOf = Object.getOwnPropertyDescriptor(TYPED, "byteLength").get;
+
+/** Returns a copy of the bytes, or `null` when there is no such copy. */
+function bytesOf(content) {
+  if (!(content instanceof Uint8Array) || kindOf.call(content) !== "Uint8Array") return null;
+  checkFile(sizeOf.call(content));
+  let copy;
+  try {
+    // This reads the bytes, and no property of the object.
+    copy = new Uint8Array(content);
+  } catch {
+    // The memory of the object is gone, for example because another thread has it now.
+    return null;
+  }
+  // Memory that threads share can have grown since the first check.
+  checkFile(sizeOf.call(copy));
+  return Buffer.from(copy.buffer);
+}
+
+function checkFile(size) {
+  if (size > MAX_FILE) {
+    throw new ConfigError("too_large", {
+      operation: "uploadFile",
+      detail: "a file can have 25 MiB",
+    });
+  }
+}
+
 export function uploadFile(
   collection,
   id,
   field,
   { name, content, mediaType = UNKNOWN_TYPE },
 ) {
-  if (!(content instanceof Uint8Array)) refuse("uploadFile", "the content must be a Uint8Array");
-  if (content.byteLength > MAX_FILE) {
-    throw new ConfigError("too_large", {
-      operation: "uploadFile",
-      detail: "a file can have 25 MiB",
-    });
-  }
+  // A copy, because the caller can change the bytes while they are sent.
+  const body = bytesOf(content);
+  if (body === null) refuse("uploadFile", "the content must be a Uint8Array");
   if (typeof mediaType !== "string" || !MEDIA_TYPE.test(mediaType)) {
     refuse("uploadFile", "the media type is not valid");
-  }
-  // A copy, because the caller can change the bytes while they are sent.
-  const body = Buffer.from(content);
-  if (body.length !== content.byteLength || body.length > MAX_FILE) {
-    refuse("uploadFile", "the content changed while the client read it");
   }
   const fileName = encode(name);
   if (fileName === null || Buffer.byteLength(name) > 255 || /[/\\:]|^[. ]*$/.test(name)) {
