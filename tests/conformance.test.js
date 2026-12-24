@@ -6,7 +6,7 @@
 // gives to its caller, so it writes the body again from that.
 
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 
@@ -346,9 +346,11 @@ async function check(t, name) {
   assert.ok(counts.sent || name === "connection");
 }
 
-test("the repository has the cases", () => assert.ok(existsSync(CASES), CASES.pathname));
+const files = readdirSync(CASES).filter((file) => file.endsWith(".json"));
 
-const files = existsSync(CASES) ? readdirSync(CASES).filter((file) => file.endsWith(".json")) : [];
+// The folder also has other files, so it can be there without a case.
+test("the repository has the cases", () => assert.ok(files.length > 1, "no cases"));
+
 for (const name of files.map((file) => file.slice(0, -".json".length)).sort()) {
   if (name === "setup") continue;
   if (OTHER_FILES.includes(name)) {
