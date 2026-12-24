@@ -71,6 +71,11 @@ export function checkOf(request) {
   return found[0][1];
 }
 
+/** Is this the text of the query? The other parts of a request have random values. */
+export function isQuery(request, text) {
+  return request.includes(`{"query":${JSON.stringify(text)}`);
+}
+
 /**
  * Gives each request to `reply(request, count)`, which returns bytes, or `null` to close. `extra`
  * gets the socket after each answer. The server adds the random value of the request to each

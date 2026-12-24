@@ -12,6 +12,7 @@ import {
   fails,
   falseServer,
   folderFor,
+  isQuery,
   MARKER,
   OK,
   pause,
@@ -332,16 +333,16 @@ test("SDK-06: a result or an error has no request, answer or socket in it", asyn
   const file = { type: "application/octet-stream" };
   const name = "Content-Disposition: attachment; filename*=UTF-8''a.txt";
   const gate = (request) => {
-    if (request.includes("/v1/file")) return answer(Buffer.from("data"), 200, [name], file);
-    if (request.includes("bad")) return answer({ error: { code: "x", message: "y" } }, 400);
-    if (request.includes("cut")) return OK.subarray(0, -3);
-    if (request.includes("closed")) return null;
-    if (request.includes("slow")) return Buffer.from("HTTP/1.1 200 OK\r\n");
+    if (request.startsWith("GET /v1/file")) return answer(Buffer.from("data"), 200, [name], file);
+    if (isQuery(request, "wrong")) return answer({ error: { code: "x", message: "y" } }, 400);
+    if (isQuery(request, "cut")) return OK.subarray(0, -3);
+    if (isQuery(request, "closed") || request.startsWith("POST /v1/write")) return null;
+    if (isQuery(request, "slow")) return Buffer.from("HTTP/1.1 200 OK\r\n");
     return OK;
   };
   const server = await falseServer(t, gate, {
     extra: (socket) => {
-      if (server.requests.at(-1).includes("cut")) socket.end();
+      if (isQuery(server.requests.at(-1), "cut")) socket.end();
     },
   });
   const client = clientFor(t, server, { retries: 0 });
@@ -352,7 +353,7 @@ test("SDK-06: a result or an error has no request, answer or socket in it", asyn
     client.query("things"),
     client.downloadFile("a", 1, "f"),
     ...[
-      client.query("bad"),
+      client.query("wrong"),
       client.query("cut"),
       client.query("closed"),
       client.query("slow", undefined, { timeout: 100 }),
