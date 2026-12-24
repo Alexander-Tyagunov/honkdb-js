@@ -233,7 +233,8 @@ export interface RecordValues {
 
 export interface DefaultValues {
   readonly collection: string;
-  readonly id: Int;
+  /** `null` when the server gives no id. */
+  readonly id: Int | null;
   readonly record: RecordValues;
 }
 
@@ -244,8 +245,8 @@ export interface TriggerRun {
 
 /** The answer to a write that is on the disk of the server. */
 export interface WriteResult {
-  /** One id for each insert, in their order. */
-  readonly insertedIds: Int[];
+  /** One for each insert, in their order. It is `null` when the server gives no id. */
+  readonly insertedIds: (Int | null)[];
   /** The number of the change, or `null` when the database keeps no history. */
   readonly change: number | null;
   readonly types: FieldTypes;
@@ -259,8 +260,11 @@ export interface WriteResult {
 /** A record before and after a change. A state is `null` when there is no record. */
 export interface TriedRecord {
   readonly collection: string;
-  /** A new record has none when the role of the token has rules for single records. */
-  readonly id?: Int;
+  /**
+   * A new record has none when the role of the token has rules for single records. It is `null`
+   * when the server gives no id.
+   */
+  readonly id?: Int | null;
   readonly before: RecordValues | null;
   readonly after: RecordValues | null;
 }
@@ -287,7 +291,8 @@ export interface HistoryEntry {
   /** `true` when the change also changed the schema. */
   readonly schema?: boolean;
   readonly collection?: string;
-  readonly id?: Int;
+  /** `null` when the server gives no id. */
+  readonly id?: Int | null;
   /** `"purged"` when somebody removed the values. */
   readonly before?: RecordValues | "purged" | null;
   readonly after?: RecordValues | "purged" | null;

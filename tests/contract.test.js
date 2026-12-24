@@ -209,6 +209,33 @@ test("the answer to a write", async (t) => {
   assert.equal(got.defaultsComplete, false);
 });
 
+test("the id 0 is no id", async (t) => {
+  const types = { orders: { n: "int", customer: "link customers" } };
+  const zeros = { n: "0", customer: "0" };
+  const kept = { n: 0, customer: 0 };
+  const clientOf = async (body) => clientFor(t, await falseServer(t, answer(body)));
+  const defaults = ["7", "0"].map((id) => ({ collection: "orders", id, record: zeros }));
+  const body = { committed: true, inserted_ids: ["7", "0", "9"], types, defaults };
+  const saved = await (await clientOf(body)).write(WRITE);
+  assert.deepEqual(saved.insertedIds, [7, null, 9]);
+  assert.deepEqual(saved.defaults.map(({ id }) => id), [7, null]);
+  for (const { record } of saved.defaults) assert.deepEqual({ ...record }, kept);
+
+  const state = { collection: "orders", id: "0", before: null, after: zeros };
+  const dry = { committed: false, dry_run: true, more: 0, records: [state], types };
+  const [tried] = (await (await clientOf(dry)).dryRun(WRITE)).records;
+  const page = { states: [state], more: 0, types };
+  const [entry] = (await (await clientOf(page)).history({ change: 3 })).entries;
+  for (const { id, after } of [tried, entry]) {
+    assert.equal(id, null);
+    assert.deepEqual({ ...after }, kept);
+  }
+
+  // A column with the name id can have any whole number.
+  const rows = await clientOf(result([["0", "0"]], ["int", "link customers"]));
+  assert.deepEqual((await rows.query("x")).rows, [[0, 0]]);
+});
+
 test("records have the types next to them", async (t) => {
   const types = { orders: { total: "money EUR", customer: "link customers", n: "int" } };
   const old = { total: "24.50", customer: "981", n: null, gone: "007" };

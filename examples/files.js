@@ -5,6 +5,7 @@ try {
   const record = { title: "Bill of March" };
   const saved = await db.write([{ op: "insert", collection: "documents", record }]);
   const [id] = saved.insertedIds;
+  if (id === null) throw new Error("It is saved, but the server gives no id");
   const content = new TextEncoder().encode("24.50 EUR\n");
   await db.uploadFile("documents", id, "scan", { name: "march.txt", content });
   const file = await db.downloadFile("documents", id, "scan", { to: "bill.txt" });

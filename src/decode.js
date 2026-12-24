@@ -90,6 +90,11 @@ function toInt(value) {
   throw invalid("a value does not fit its type");
 }
 
+/** Reads the id of a record. 0 is never one: the server sends it when it gives no id. */
+function toId(value) {
+  return toInt(value) || null;
+}
+
 /** An amount stays a text, because a `number` would change 0.1. */
 function toDecimal(value) {
   if (isText(value) && DECIMAL.test(value)) return value;
@@ -181,7 +186,7 @@ function typesOf(body) {
 function typed(entries, types, collection) {
   return entries.map((source) => {
     const entry = plainValue(source);
-    if (![undefined, null].includes(entry.id)) entry.id = toInt(entry.id);
+    if (![undefined, null].includes(entry.id)) entry.id = toId(entry.id);
     const name = entry.collection ?? collection;
     const fields = (isText(name) && types[name]) || {};
     for (const state of STATES) {
@@ -204,7 +209,7 @@ export function decodeWrite(answer) {
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
   const written = {
-    insertedIds: listOf(body, "inserted_ids", () => true).map(toInt),
+    insertedIds: listOf(body, "inserted_ids", () => true).map(toId),
     change: maybe(body, "change", isCount),
     types,
     defaults: typed(listOf(body, "defaults", isObject, []), types),

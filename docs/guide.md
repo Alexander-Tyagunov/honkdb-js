@@ -123,6 +123,11 @@ the new product has the id 501
 [server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#requests) describes the other
 operations, such as `undo` and `create_collection`.
 
+`insertedIds` has one entry for each `insert`, in their order. **An entry can be `null`.** The server sends the id `0`,
+which no record has, when it gives no id, for example for a record that the token can no longer read. The client makes
+`null` of it, so the other entries keep their places. The `id` in a preview, in `defaults` and in the history follows
+the same rule. A field of the type `int` or `link` keeps the value 0.
+
 ### When the answer is lost
 
 After an `UnknownOutcomeError`, the changes can be saved or not. **The client never sends a write again.** Give each
@@ -205,6 +210,7 @@ try {
   const record = { title: "Bill of March" };
   const saved = await db.write([{ op: "insert", collection: "documents", record }]);
   const [id] = saved.insertedIds;
+  if (id === null) throw new Error("It is saved, but the server gives no id");
   const content = new TextEncoder().encode("24.50 EUR\n");
   await db.uploadFile("documents", id, "scan", { name: "march.txt", content });
   const file = await db.downloadFile("documents", id, "scan", { to: "bill.txt" });

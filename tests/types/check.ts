@@ -41,7 +41,8 @@ export async function good(): Promise<void> {
     { op: "remove_history" },
   ];
   const saved = await client.write(changes, { reason: "x", timeout: 5, signal });
-  same<typeof saved.insertedIds, (number | bigint)[]>(true);
+  same<typeof saved.insertedIds, (number | bigint | null)[]>(true);
+  same<(typeof saved.defaults)[0]["id"], number | bigint | null>(true);
   same<typeof saved.change, number | null>(true);
   const tried = await client.dryRun(changes);
   same<(typeof tried.records)[0]["after"], sdk.RecordValues | null>(true);
@@ -152,6 +153,8 @@ export async function bad(): Promise<void> {
   const saved = await client.write([]);
   // @ts-expect-error A large id is a bigint.
   const id: number = saved.insertedIds[0]!;
+  // @ts-expect-error The server can give no id.
+  await client.downloadFile("products", saved.insertedIds[0], "manual");
   // @ts-expect-error The number of the change can be missing.
   id.toFixed(saved.change);
   // @ts-expect-error Only the package makes its results.
