@@ -9,6 +9,7 @@ export {
   ConnectionFailed,
   LobsterError,
   ProtocolError,
+  RecordChangedError,
   RequestAborted,
   RequestError,
   RequestTimeout,

@@ -233,7 +233,8 @@ function hasPath(body, path) {
   return true;
 }
 
-function kindOf(status) {
+function kindOf({ status, code }) {
+  if (code === "record_changed") return sdk.RecordChangedError;
   if ([401, 403].includes(status)) return sdk.AuthError;
   if ([429, 503].includes(status)) return sdk.BusyError;
   return status < 500 ? sdk.RequestError : sdk.ServerError;
@@ -302,7 +303,7 @@ async function send(client, { name, answer }, action) {
     }
     if (!(error instanceof sdk.LobsterError)) throw error;
     assert.notEqual(error.status, null, `${name}: ${error}`);
-    assert.equal(error.constructor, kindOf(error.status), name);
+    assert.equal(error.constructor, kindOf(error), name);
     return { status: error.status, body: ofError(error) };
   }
 }

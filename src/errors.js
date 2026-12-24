@@ -70,7 +70,7 @@ export class LobsterError extends Error {
   }
 }
 
-/** The settings of the client or an argument are not valid. Nothing was sent. */
+/** The settings of the client or an argument are not valid. Nothing was changed. */
 export class ConfigError extends LobsterError {
   static defaultCode = "invalid_argument";
 }
@@ -105,6 +105,15 @@ export class AuthError extends LobsterError {
 /** The server refused the request. Nothing was saved. */
 export class RequestError extends LobsterError {
   static defaultCode = "request_refused";
+}
+
+/**
+ * Another program changed the record after the read, so the server saved nothing. The values in
+ * `expected` are not those of the record any more. Read the record again before you decide what to
+ * write. The error has no values.
+ */
+export class RecordChangedError extends LobsterError {
+  static defaultCode = "record_changed";
 }
 
 /**

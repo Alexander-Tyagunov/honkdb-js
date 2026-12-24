@@ -24,6 +24,7 @@ const GUIDE = readFileSync(join(PACKAGE, "docs/guide.md"), "utf8");
 const ROLES = {
   "connection.js": "read",
   "create-collection.js": "write",
+  "edit.js": "write",
   "errors.js": "read",
   "files.js": "write",
   "query.js": "read",
@@ -86,8 +87,8 @@ test("the documents have the code of the files", () => {
   const blocksOf = (document) =>
     [...document.matchAll(/```(?:js|ts)\n([^]*?)```/g)].map(([, code]) => code);
   assert.deepEqual(blocksOf(GUIDE).sort(), Object.keys(ROLES).map(textOf).sort());
-  assert.deepEqual(blocksOf(README), ["query.js", "write.js"].map(textOf));
-  for (const name of ["query.js", "write.js"]) {
+  assert.deepEqual(blocksOf(README), ["query.js", "edit.js", "write.js"].map(textOf));
+  for (const name of ["query.js", "edit.js", "write.js"]) {
     assert.equal(answerIn(README, name), answerIn(GUIDE, name));
   }
 });
@@ -110,7 +111,7 @@ test("the answers are those of the guide", async (t) => {
   };
   const start = (name, role = ROLES[name]) =>
     runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] });
-  for (const name of ["query.js", "errors.js", "typed.ts", "write.js"]) {
+  for (const name of ["query.js", "errors.js", "typed.ts", "edit.js", "write.js"]) {
     const { output, stderr } = await start(name);
     assert.equal(output, answerIn(GUIDE, name), stderr);
   }

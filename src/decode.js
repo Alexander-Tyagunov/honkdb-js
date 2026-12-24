@@ -3,7 +3,7 @@
 import { inspect } from "node:util";
 
 import { LobsterError, ProtocolError, ServerMessage } from "./errors.js";
-import { plainValue, readJson } from "./json.js";
+import { plainValue, readJson, readSources } from "./json.js";
 
 const MAX_INT = (1n << 63n) - 1n;
 const INT = /^-?[0-9]{1,19}$/;
@@ -178,6 +178,11 @@ export function decodeResult(answer) {
     scanned: maybe(stats, "scanned", isCount),
     elapsedUs: maybe(stats, "elapsed_us", isCount),
   });
+}
+
+/** The first row of an answer that `decodeResult` accepted, with each value as its text. */
+export function sourcesOf(answer) {
+  return readSources(answer.body).rows[0];
 }
 
 // Records, with their types next to them.

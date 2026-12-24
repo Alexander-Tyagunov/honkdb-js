@@ -9,6 +9,7 @@ import {
   ConnectionFailed,
   LobsterError,
   ProtocolError,
+  RecordChangedError,
   RequestAborted,
   RequestError,
   RequestTimeout,
@@ -37,6 +38,8 @@ function refusal({ operation }, answer) {
   } else if (status === 429 || status === 503) {
     Kind = BusyError;
     code ??= status === 429 ? "rate_limited" : null;
+  } else if (status === 409 && code === "record_changed") {
+    Kind = RecordChangedError;
   } else if (status < 500) {
     Kind = RequestError;
   } else if (status === 507) {

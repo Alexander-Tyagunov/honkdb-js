@@ -120,6 +120,15 @@ export function readJson(data, maxValues, isFree = () => false) {
 }
 
 /**
+ * Reads JSON that `readJson` accepted, and keeps the text of each value that is not a list or an
+ * object. `writeJson` writes such a value again without a change.
+ */
+export function readSources(data) {
+  const keep = (_, value, { source }) => (source === undefined ? value : JSON.rawJSON(source));
+  return JSON.parse(utf8.decode(data), keep);
+}
+
+/**
  * Copies a value of `JSON.parse`. The objects of the copy have no prototype, so a name from the
  * data such as `constructor` never meets a function of JavaScript.
  */
@@ -146,7 +155,8 @@ function forJson(value, depth) {
     case "bigint":
       return JSON.rawJSON(String(value));
     case "object": {
-      if (value === null) return value;
+      // The text of a value of an answer. JavaScript makes it only from valid JSON.
+      if (value === null || JSON.isRawJSON(value)) return value;
       if (depth > MAX_DEPTH) break;
       if (Array.isArray(value)) return Array.from(value, (part) => forJson(part, depth + 1));
       // An invalid date throws here.

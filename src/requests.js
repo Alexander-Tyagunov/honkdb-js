@@ -12,7 +12,7 @@ const ID = /^(?:0|[1-9][0-9]{0,18})$/;
 const NAME = /^[\p{L}\p{N}_]{1,255}$/u;
 const MEDIA_TYPE =
   /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:; ?charset=[A-Za-z0-9-]{1,40})?$/;
-const PARAM_TYPE =
+export const PARAM_TYPE =
   /^(?:string|int|float|decimal|bool|date|timestamp|appointment|choice|money [A-Z]{3}|link .+)$/;
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 
@@ -168,11 +168,11 @@ function changesOf(operation, changes) {
   return { changes };
 }
 
-export function write(changes, { reason }) {
-  const body = changesOf("write", changes);
+export function write(changes, { reason }, operation = "write") {
+  const body = changesOf(operation, changes);
   if (reason !== undefined) body.reason = reason;
-  const data = writeJson("write", body);
-  return request("write", "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
+  const data = writeJson(operation, body);
+  return request(operation, "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
 }
 
 export function dryRun(changes) {
@@ -257,7 +257,7 @@ export function isUp(operation) {
   return request(operation, "GET", path, () => true, { hasToken: false, isLook: true });
 }
 
-function whole(operation, value, name, least = 1n) {
+export function whole(operation, value, name, least = 1n) {
   const isWhole = typeof value === "bigint" || Number.isSafeInteger(value);
   if (!isWhole || value < least || value > MAX_ID) {
     refuse(operation, `${name} must be a whole number from ${least} to 2^63-1, with all digits`);

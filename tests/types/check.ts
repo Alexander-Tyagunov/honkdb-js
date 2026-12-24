@@ -134,6 +134,21 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "insert", collection: "products", record: { name: undefined } }]);
   // @ts-expect-error A value must not be a function.
   await client.write([{ op: "insert", collection: "products", record: { name: () => 1 } }]);
+  const expected = { status: "sent" };
+  await client.write([{ op: "delete", collection: "bills", id: 1, expected }]);
+  const none: null | sdk.WriteResult = await client.edit("bills", 1, ["status"], () => null);
+  await client.edit("bills", 1, ["status"], ({ status }) => ({ status: status ?? "paid" }));
+  await client.edit<{ n: number }>("bills", 1, ["n"], ({ n }) => ({ n: n + 1 }), { reason: "x" });
+  // @ts-expect-error The result can be missing.
+  none.change;
+  // @ts-expect-error An insert has no old values.
+  await client.write([{ op: "insert", collection: "bills", record: {}, expected }]);
+  // @ts-expect-error The function must not be async.
+  await client.edit("bills", 1, ["n"], async () => ({ n: 1 }));
+  // @ts-expect-error The record has no such field.
+  await client.edit<{ n: number }>("bills", 1, ["m"], () => null);
+  // @ts-expect-error The function returns another field.
+  await client.edit<{ n: number }>("bills", 1, ["n"], () => ({ m: 1 }));
   // @ts-expect-error A test run has no reason.
   await client.dryRun([], { reason: "x" });
   // @ts-expect-error The id is a whole number.
