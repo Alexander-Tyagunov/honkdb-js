@@ -20,8 +20,18 @@ export const PROGRAMS = Object.freeze({
 });
 const LIMIT_MS = 60_000;
 
-const home = mkdtempSync(join(tmpdir(), "lobster-sdk-home-"));
-process.on("exit", () => rmSync(home, { recursive: true, force: true }));
+/** The folder for all files of the tests. */
+export const ROOT = mkdtempSync(join(tmpdir(), "lobster-sdk-"));
+const home = mkdtempSync(join(ROOT, "home-"));
+const started = [];
+// After Ctrl+C, the end of a test does not stop its programs.
+process.on("exit", () => {
+  for (const child of started) {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+  rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 });
+});
+for (const name of ["SIGINT", "SIGTERM"]) process.once(name, () => process.exit(1));
 
 /** Starts a program of the list. `variables` are all that it gets, with an empty home. */
 export function start(name, parts, { variables = {}, ...options } = {}) {
@@ -30,7 +40,9 @@ export function start(name, parts, { variables = {}, ...options } = {}) {
     throw new Error(`no program ${name}: LOBSTER_BIN must name the server`);
   }
   const env = { HOME: home, LC_ALL: "C", ...variables };
-  return spawn(PROGRAMS[name], parts, { cwd: home, ...options, env, shell: false });
+  const child = spawn(PROGRAMS[name], parts, { cwd: home, ...options, env, shell: false });
+  started.push(child);
+  return child;
 }
 
 /**

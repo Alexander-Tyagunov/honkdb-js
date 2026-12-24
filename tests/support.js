@@ -3,14 +3,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { createServer as createTlsServer } from "node:tls";
 import { inspect } from "node:util";
 
 import { Client } from "../src/index.js";
-import { outputOf, start } from "./programs.js";
+import { outputOf, ROOT, start } from "./programs.js";
 
 export { pause };
 // It looks like a token, so that a test finds it in a text. No server knows it.
@@ -20,7 +19,7 @@ export const WRITE = [{ op: "delete", collection: "things", id: 1 }];
 
 /** Makes a folder that goes away after the test. */
 export function folderFor(t) {
-  const folder = mkdtempSync(join(tmpdir(), "lobster-sdk-"));
+  const folder = mkdtempSync(join(ROOT, "test-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   return folder;
 }
