@@ -2,7 +2,7 @@
 
 import * as decode from "./decode.js";
 import { ConfigError } from "./errors.js";
-import { writeJson } from "./json.js";
+import { copyOf, writeCopy, writeJson } from "./json.js";
 
 const MAX_FILE = 25 << 20;
 // The server stops at 16 MiB. The rest is for the end of the answer.
@@ -91,9 +91,9 @@ function paramOf(value) {
     return typeof inner === "string" ? { type, value: inner } : undefined;
   }
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime())
+    return Number.isNaN(Date.prototype.getTime.call(value))
       ? undefined
-      : { type: "timestamp", value: value.toISOString() };
+      : { type: "timestamp", value: Date.prototype.toISOString.call(value) };
   }
   if (typeof value === "number" && !Number.isSafeInteger(value)) {
     // A whole number above 2^53 has perhaps lost digits, so it must be a bigint.
@@ -146,37 +146,34 @@ function isId(value) {
 }
 
 function hasWrongId(change) {
-  try {
-    // The server says what is wrong with an operation that is not known here.
-    const id = (change?.op === "insert" ? change.record : change)?.id;
-    return id !== undefined && id !== null && !isId(id);
-  } catch {
-    // An error of a getter could show a value. `writeJson` refuses this change.
-    return false;
-  }
+  // The server says what is wrong with an operation that is not known here.
+  const id = (change?.op === "insert" ? change.record : change)?.id;
+  // In the copy, a bigint is already its text.
+  return id !== undefined && id !== null && !isId(JSON.isRawJSON(id) ? id.rawJSON : id);
 }
 
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
-  if (changes.some(hasWrongId)) {
+  const copy = copyOf(operation, changes, 1);
+  if (copy.some(hasWrongId)) {
     refuse(
       operation,
       "an id must be a whole number from 0 to 2^63-1, with all digits, as a number, a bigint or " +
         "a text without a sign and without zeros before it",
     );
   }
-  return { changes };
+  return { changes: copy };
 }
 
 export function write(changes, { reason }, operation = "write") {
   const body = changesOf(operation, changes);
-  if (reason !== undefined) body.reason = reason;
-  const data = writeJson(operation, body);
+  if (reason !== undefined) body.reason = copyOf(operation, reason, 1);
+  const data = writeCopy(operation, body);
   return request(operation, "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
 }
 
 export function dryRun(changes) {
-  const body = writeJson("dryRun", { ...changesOf("dryRun", changes), dry_run: true });
+  const body = writeCopy("dryRun", { ...changesOf("dryRun", changes), dry_run: true });
   // It saves nothing, but it goes to the address for writes. Only a read is sent again.
   return request("dryRun", "POST", "/v1/write", decode.decodeDryRun, { body, canRetry: false });
 }
@@ -215,6 +212,11 @@ export function uploadFile(
   if (typeof mediaType !== "string" || !MEDIA_TYPE.test(mediaType)) {
     refuse("uploadFile", "the media type is not valid");
   }
+  // A copy, because the caller can change the bytes while they are sent.
+  const body = Buffer.from(content);
+  if (body.length !== content.byteLength || body.length > MAX_FILE) {
+    refuse("uploadFile", "the content changed while the client read it");
+  }
   const fileName = encode(name);
   if (fileName === null || Buffer.byteLength(name) > 255 || /[/\\:]|^[. ]*$/.test(name)) {
     // The name stays out of the text, because it can be private.
@@ -226,8 +228,7 @@ export function uploadFile(
   }
   const path = filePath("uploadFile", { collection, id, field });
   return request("uploadFile", "PUT", path, decode.decodeUpload, {
-    // A copy, because the caller can change the bytes while they are sent.
-    body: Buffer.from(content),
+    body,
     contentType: mediaType,
     fileName,
     isFile: true,

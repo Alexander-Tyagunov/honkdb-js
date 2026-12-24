@@ -160,7 +160,7 @@ function forJson(value, depth) {
       if (depth > MAX_DEPTH) break;
       if (Array.isArray(value)) return Array.from(value, (part) => forJson(part, depth + 1));
       // An invalid date throws here.
-      if (value instanceof Date) return value.toISOString();
+      if (value instanceof Date) return Date.prototype.toISOString.call(value);
       const parent = Object.getPrototypeOf(value);
       // Other objects, such as a Map, would become `{}`.
       if (parent !== null && Object.getPrototypeOf(parent) !== null) break;
@@ -175,15 +175,18 @@ function forJson(value, depth) {
   throw new TypeError();
 }
 
-/** Writes the body of a request. */
-export function writeJson(operation, body) {
-  let data = null;
+/**
+ * Copies a value of the caller, and reads each part of it one time. A getter could give another
+ * value the second time, so the checks and the request must both use this copy.
+ */
+export function copyOf(operation, value, depth = 0) {
+  let copy;
   try {
-    data = Buffer.from(JSON.stringify(forJson(body, 0)), "utf8");
+    copy = forJson(value, depth);
   } catch {
     // An error of a getter could show a value, so it goes away here.
   }
-  if (!data) {
+  if (copy === undefined) {
     throw new ConfigError(null, {
       operation,
       detail:
@@ -191,6 +194,17 @@ export function writeJson(operation, body) {
         "lists and plain objects, but not undefined",
     });
   }
+  return copy;
+}
+
+/** Writes the body of a request. */
+export function writeJson(operation, body) {
+  return writeCopy(operation, copyOf(operation, body));
+}
+
+/** Writes a body that has only values of `copyOf`. */
+export function writeCopy(operation, copy) {
+  const data = Buffer.from(JSON.stringify(copy), "utf8");
   if (data.length > MAX_REQUEST) {
     throw new ConfigError("too_large", { operation, detail: "a request can have 4 MiB" });
   }

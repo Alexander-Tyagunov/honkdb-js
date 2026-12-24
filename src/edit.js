@@ -10,6 +10,7 @@ import {
   RequestError,
   RequestTimeout,
 } from "./errors.js";
+import { copyOf } from "./json.js";
 import * as requests from "./requests.js";
 import { checkSignal, checkTime } from "./settings.js";
 import { sleep } from "./wait.js";
@@ -122,16 +123,17 @@ export class Edit {
       expected[name] = sources[at];
     });
     const change = this.#change;
-    const record = change(values);
-    if (typeof record?.then === "function") {
+    const found = change(values);
+    if (typeof found?.then === "function") {
       // Without this, a promise that fails later would stop the whole program.
-      Promise.resolve(record).catch(() => {});
+      Promise.resolve(found).catch(() => {});
       refuse("change must be a usual function and not an async one");
     }
-    if (record === undefined || record === null) return null;
-    if (!isPlain(record)) {
+    if (found === undefined || found === null) return null;
+    if (!isPlain(found)) {
       refuse("change must return an object with the new values, or null");
     }
+    const record = copyOf("edit", found);
     const names = Object.keys(record);
     if (!names.length) return null;
     if (!names.every((name) => this.#fields.includes(name))) {
