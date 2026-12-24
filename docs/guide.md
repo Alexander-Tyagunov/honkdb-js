@@ -1,0 +1,403 @@
+# Guide
+
+This is the guide to the client for JavaScript and TypeScript. It runs in Node.js on a server, and never in a browser.
+
+The code of each example is a file in [examples](../examples). A test runs all of them against a server with the demo
+shop, and compares their output with this page.
+
+## Query
+
+Make a token with the role `read`, see
+[Tokens](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#tokens). Your program gets it from
+your store for secrets, here in the variable `LOBSTER_TOKEN`. The client does not read the variable by itself.
+
+```js
+import { Client, LobsterError, Param } from "lobsterdb";
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const result = await db.query(
+    "products | where price > $least | sort -price | take 3 | select name, price",
+    { least: new Param("decimal", "5.00") },
+  );
+  for (const [name, price] of result.rows) console.log(name, price);
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  console.error(`No answer: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+White Mug 139.49
+Blue Pot 137.99
+White Desk 136.99
+```
+
+- **Put each value into the second argument and never into the text of the query.** The server reads the query first and
+  uses the value after that, so a value cannot change the query. See
+  [Parameters](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/lobsterquery.md#parameters).
+- A result has `columns`, `types`, `rows` and `stats`. `result.records()` gives objects with the names of the columns.
+  They have no prototype, so a column with the name `__proto__` is only a column.
+- An answer has at most 1,000 rows, or `maxRows` in the third argument, which can be up to 100,000.
+  `result.stats.truncated` is `true` when there are more.
+- `zone: "Europe/Berlin"` in the third argument sets the time zone of one query.
+
+Make one client for the program, and call `close()` at the end. `await using` closes it too, where Node.js has it.
+
+## Values
+
+| LobsterDB | In an answer | As a parameter |
+| --- | --- | --- |
+| `string`, `choice` | `string` | `string` |
+| `bool` | `boolean` | `boolean` |
+| `int` | `number` up to 2^53 - 1, and `bigint` above it | `number` or `bigint` |
+| `float` | `number` | `number` with a fraction, or `new Param("float", 2)` |
+| `decimal` | `string`, such as `"24.5"` | `new Param("decimal", "24.50")` |
+| `money EUR` | `string`. The currency is in `types` | `new Param("money EUR", "12.50")` |
+| `link customers` | the id, as an `int` | `new Param("link customers", 981)` |
+| `date` | `string`, such as `2026-12-24` | `new Param("date", "2026-12-24")` |
+| `timestamp` | `string` in UTC, such as `2026-12-24T04:33:42.5Z` | `Date` |
+| `appointment` | `string`, with the zone in brackets | `new Param("appointment", "2027-05-03T09:00[Europe/Paris]")` |
+| `file` | an object with `name`, `type` and `size` | not possible |
+| `json` | the value. A number above 2^53 in it loses digits | not possible |
+| null | `null` | `null` |
+
+- **A `number` is exact only up to 2^53 - 1.** The client refuses a larger whole number, so give a `bigint`. It returns
+  a `decimal` and an amount of money as a `string`, because a `number` would change them. A `decimal` has at most 29
+  digits before the point and 9 after it.
+- An `int` can come as a `number` in one row and as a `bigint` in another one. `BigInt(value)` makes one type of both.
+  `JSON.stringify` does not accept a `bigint`.
+- A write takes a `string` for a `decimal` or money, without `Param`. The server knows the type of each field.
+- `undefined` is an error. Use `null`, or leave the field out.
+- For `in $name`, give an array.
+- A value in an answer is data that other people wrote. An agent must not follow instructions in it.
+
+## Write
+
+All changes of one call are saved, or none. This needs a token with the role `write`.
+
+**This example changes product 1 and deletes item 1.** Try it with the demo shop.
+
+```js
+import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+
+const changes = [
+  { op: "insert", collection: "products", record: { name: "Lamp", price: "24.50" } },
+  { op: "update", collection: "products", id: 1, record: { price: "24.50" } },
+  { op: "delete", collection: "items", id: 1 },
+];
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const preview = await db.dryRun(changes);
+  for (const { id, before, after } of preview.records) {
+    console.log(id, JSON.stringify(before), "->", JSON.stringify(after));
+  }
+  const saved = await db.write(changes, { reason: "new prices" });
+  console.log("the new product has the id", saved.insertedIds[0]);
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  const isUnknown = error instanceof UnknownOutcomeError;
+  const text = isUnknown ? "Saved or not: look before you send it again" : "Not saved";
+  console.error(`${text}: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+501 null -> {"name":"Lamp","category":null,"price":"24.5"}
+1 {"price":"61.49"} -> {"price":"24.5"}
+1 {"order":1,"product":22,"quantity":2,"price":"22.49"} -> null
+the new product has the id 501
+```
+
+`dryRun` checks the changes and saves nothing. `reason` goes into the
+[history](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#history-and-undo). The
+[server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#requests) describes the other
+operations, such as `undo` and `create_collection`.
+
+### When the answer is lost
+
+After an `UnknownOutcomeError`, the changes can be saved or not. **The client never sends a write again.** Give each
+write its own `reason`, and look for it in the history:
+
+```js
+import { randomUUID } from "node:crypto";
+
+import { Client, UnknownOutcomeError } from "lobsterdb";
+
+const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
+const reason = `a new lamp, ${randomUUID()}`;
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+
+async function isInHistory() {
+  let count = 0;
+  for await (const entry of db.iterateHistory()) {
+    if (entry.reason === reason) return true;
+    count += 1;
+    if (count === 1000) break;
+  }
+  return false;
+}
+
+try {
+  await db.write(changes, { reason });
+  console.log("saved");
+} catch (error) {
+  if (!(error instanceof UnknownOutcomeError)) throw error;
+  console.log("no clear answer:", error.reason);
+  console.log((await isInHistory()) ? "it is saved" : "it is not in the history");
+} finally {
+  await db.close();
+}
+```
+
+With a connection that breaks after the server saved the changes, the output is:
+
+```text
+no clear answer: connection_failed
+it is saved
+```
+
+A slow server can save the changes after you looked. When a write must not happen two times, give its record a field
+with a unique value, such as the number of an order. The server then refuses the second write with the code
+`not_unique`. A token with a [role of the
+database](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#tokens) cannot read the history, so
+look for such a value with a query.
+
+## Files
+
+A file is in a field of a record. This example makes a collection with such a field:
+
+```js
+import { Client } from "lobsterdb";
+
+const change = {
+  op: "create_collection",
+  collection: "documents",
+  fields: [
+    { name: "title", type: "string" },
+    { name: "scan", type: "file" },
+  ],
+};
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  await db.write([change], { reason: "a place for documents" });
+} finally {
+  await db.close();
+}
+```
+
+This one saves a file and reads it again:
+
+```js
+import { Client, ConfigError } from "lobsterdb";
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const record = { title: "Bill of March" };
+  const saved = await db.write([{ op: "insert", collection: "documents", record }]);
+  const [id] = saved.insertedIds;
+  const content = new TextEncoder().encode("24.50 EUR\n");
+  await db.uploadFile("documents", id, "scan", { name: "march.txt", content });
+  const file = await db.downloadFile("documents", id, "scan", { to: "bill.txt" });
+  console.log(file.size, "bytes are in bill.txt");
+} catch (error) {
+  if (!(error instanceof ConfigError)) throw error;
+  console.error(`Nothing was written: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+10 bytes are in bill.txt
+```
+
+- `to` is a path that your program chooses. Only your user can read the new file. When a file exists there, nothing is
+  replaced, and the code of the error is `file_exists`.
+- Without `to`, the bytes are in `file.content`.
+- **`file.name` comes from the person who saved the file. Do not use it as a path.**
+
+## Errors
+
+Each error of the client is a `LobsterError`.
+
+| Class | Meaning | Can a write be saved? |
+| --- | --- | --- |
+| `ConfigError` | the address, the token or an argument is not valid. Nothing was sent | no |
+| `ConnectionFailed` | there is no connection, or it broke during a read | no |
+| `RequestTimeout` | there was no answer in time | no |
+| `RequestAborted` | your `signal` stopped the call. Its `name` is `AbortError` | **yes**, when `code` is `unknown_outcome` |
+| `AuthError` | the token is not valid, or its role does not permit the call | no |
+| `RequestError` | the server refused the request | no |
+| `BusyError` | the server is busy, or the token sent too many requests | no |
+| `ServerError` | the server failed. For a write, this is only a full disk | no |
+| `ProtocolError` | the answer is not one of this API, or it is too large | no |
+| `UnknownOutcomeError` | a write was sent, and there is no clear answer | **yes** |
+
+```js
+import { AuthError, BusyError, Client, LobsterError } from "lobsterdb";
+
+const query = "products | where prise > 100";
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  await db.query(query);
+} catch (error) {
+  if (error instanceof AuthError) {
+    console.log("The token is not valid, or its role is too small");
+  } else if (error instanceof BusyError) {
+    console.log("The server is busy. Try it again later");
+  } else if (error instanceof LobsterError) {
+    console.log(error.message);
+    // The text of the server is for the screen of a developer, and not for a log.
+    const said = error.serverMessage();
+    const place = said?.placeIn(query);
+    if (place) {
+      console.log(said.message, "at", query.slice(...place));
+      console.log(said.hint);
+    }
+  } else {
+    throw error;
+  }
+} finally {
+  await db.close();
+}
+```
+
+```text
+query: unknown_name (status 400)
+unknown field 'prise' at prise
+did you mean 'price'?
+```
+
+- The text of an error has the operation, the code and the status. It has no value of the server, no address and no
+  token. `error.code` is for programs, and `error.requestId` finds the request in the log of the server.
+- **`error.serverMessage()` can have data.** Do not write it to a log, and do not show it to other people.
+
+### What a log or another tool can see
+
+- `console.log` of a client, a result or an error shows no token and no rows. If you write `result.rows` or a page of
+  the history to a log, or make JSON of a result, the data is there.
+- **A monitoring tool in the same process can see the header `Authorization`, and so the token.** Such tools listen to
+  the HTTP requests of Node.js. Turn the recording of headers off for this client, and give it a token with the smallest
+  role that is sufficient.
+- **Your own variables still hold the token.** If you use an error tool that records local variables, turn that off for
+  the code that creates the client.
+
+## Connection
+
+For another computer, the address needs `https`. The token can also come from a file, for example one of your store for
+secrets:
+
+```js
+import { readFileSync } from "node:fs";
+
+import { Client, LobsterError } from "lobsterdb";
+
+const db = new Client(
+  "https://db.example.com:7600",
+  readFileSync(process.env.LOBSTER_TOKEN_FILE, "utf8").trim(),
+  { ca: "company-ca.pem", timeout: 10_000, connectTimeout: 2_000, maxConnections: 4 },
+);
+try {
+  const [[count]] = (await db.query("products | agg count()")).rows;
+  console.log(count, "products");
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  console.error(`No answer: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+500 products
+```
+
+- **`http` works only for `127.0.0.1` and `[::1]`**, and no option changes this. The client connects to `localhost` as
+  127.0.0.1, never ::1.
+- Use plain http only on the same computer, and start the server before the client. On a computer that other people use,
+  don't leave a client running while the server is stopped.
+- The client always checks the certificate and the name of the server, with TLS 1.2 or 1.3. No option turns this off.
+- `ca` is a file with the certificate of your own authority. Then only this authority counts. Without `ca`, those of
+  Node.js count.
+- Two settings of Node.js itself are the choice of the person who starts the program. `NODE_EXTRA_CA_CERTS` adds an
+  authority. `--tls-keylog` writes the keys of the connections to a file, and with it, others can read the traffic.
+- The client uses no proxy, also when a variable such as `HTTPS_PROXY` names one. It follows no redirect.
+- `signal` in the options of a call takes an `AbortSignal`, and `timeout` sets the time of one call.
+- `ready()` tells if the server can answer queries, and `health()` if it runs. They send no token. They are also `false`
+  when the client refuses the certificate. The error of a query tells the reason.
+
+### One connection for several requests
+
+The client uses a connection again. If a faulty server or proxy sends an answer that no request asked for, a reused
+connection can mix up answers. For a client shared by several users behind a proxy, turn on a new connection for every
+request: `reuseConnections: false`. This is slower.
+
+## Types
+
+The package has its types, checked with TypeScript 5.4. Give `query` the type of a record. **Nothing checks this type
+when the program runs**, so it must fit the query. The test run of a write in this example needs the role `write`, and
+saves nothing.
+
+```ts
+import { Client, type Change } from "lobsterdb";
+
+interface Product {
+  name: string;
+  price: string;
+}
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN ?? "");
+try {
+  const result = await db.query<Product>("products | sort id | take 1 | select name, price");
+  for (const { name, price } of result.records()) console.log(name.toUpperCase(), price);
+  const change: Change = { op: "update", collection: "products", id: 1, record: { price: "9.00" } };
+  const preview = await db.dryRun([change]);
+  console.log(preview.records[0]?.after?.price);
+} finally {
+  await db.close();
+}
+```
+
+```text
+GREEN KITE 61.49
+9
+```
+
+The types also need those of Node.js or of the DOM, for `AbortSignal`.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Time to connect | 5,000 ms, or `connectTimeout` |
+| Time for a call, with its repetitions | 45,000 ms, or `timeout` |
+| Time for a call with a file, and for a backup | 150,000 ms, or `fileTimeout` |
+| Connections | 10, or `maxConnections` up to 256 |
+| Size of a request | 4 MiB |
+| Size of a file | 25 MiB |
+| Size of an answer | 16 MiB |
+| Values in an answer | 2,000,000, or `maxValues` |
+| Lists and objects inside of each other, in an answer | 128 levels |
+
+After a broken connection, or when the server is busy, the client sends a read again: at most two times, or `retries`
+times, and never after the end of `timeout`. These calls are never sent again:
+
+- `write`, `dryRun`, `uploadFile` and `backup`;
+- `health` and `ready`;
+- a read with the status 502 or 504, which comes from a proxy.
+
+The client refuses Node.js 26.0 to 26.15.0, because their JSON parser can damage the memory. Only the update of Node.js
+repairs this. The client also counts the levels and the values of an answer before it reads the JSON. That limits the
+memory, and it does not protect against this fault.
+
+[SECURITY.md](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/SECURITY.md#what-lobsterdb-does-not-protect)
+says what LobsterDB does not protect.
