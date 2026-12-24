@@ -1,0 +1,162 @@
+// Runs each example against a real server, and compares the README and the guide with the files.
+//
+// An example runs as a copy, in which only the address of the server is another one.
+
+import assert from "node:assert/strict";
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { request as send } from "node:http";
+import { join } from "node:path";
+import test from "node:test";
+
+import { PACKAGE, run } from "./programs.js";
+import { falseServer, folderFor, makeCertificates, realServer } from "./support.js";
+
+const README = readFileSync(join(PACKAGE, "README.md"), "utf8");
+const GUIDE = readFileSync(join(PACKAGE, "docs/guide.md"), "utf8");
+// Only these files run. The value is the role of the token that each one needs.
+const ROLES = {
+  "connection.js": "read",
+  "create-collection.js": "write",
+  "errors.js": "read",
+  "files.js": "write",
+  "query.js": "read",
+  // Its test run needs a token that can write.
+  "typed.ts": "write",
+  "write-unknown.js": "write",
+  "write.js": "write",
+};
+const textOf = (name) => readFileSync(join(PACKAGE, "examples", name), "utf8");
+
+/** Returns the block after the code of this file. */
+function answerIn(document, name) {
+  const kind = name.endsWith(".ts") ? "ts" : "js";
+  const after = document.split(`\`\`\`${kind}\n${textOf(name)}\`\`\`\n`)[1];
+  const found = /^[^`#]*```text\n([^]*?)```/.exec(after ?? "");
+  assert.ok(found, name);
+  return found[1].trim();
+}
+
+/** Makes a folder in which a program finds the package by its name. */
+function projectFor(t) {
+  const folder = folderFor(t);
+  mkdirSync(join(folder, "node_modules"));
+  symlinkSync(PACKAGE, join(folder, "node_modules/lobsterdb"), "dir");
+  writeFileSync(join(folder, "package.json"), '{"type": "module"}');
+  return folder;
+}
+
+async function runExample(folder, name, url, variables) {
+  const parts = textOf(name).split(/"https?:\/\/[^"]+"/);
+  assert.equal(parts.length, 2, name);
+  writeFileSync(join(folder, name), parts.join(`"${url}"`));
+  const { stdout, stderr, code } = await run("node", [name], { cwd: folder, variables });
+  return { output: stdout.trim(), stderr, code };
+}
+
+/** Gives a request to the real server, and returns its complete answer. */
+function forward(port, text) {
+  const [head, body] = text.split("\r\n\r\n");
+  const [first, ...lines] = head.split("\r\n");
+  const [method, path] = first.split(" ");
+  const headers = lines.flatMap((line) => [line.split(": ")[0], line.split(": ")[1]]);
+  return new Promise((resolve, reject) => {
+    const sent = send({ host: "127.0.0.1", port, method, path, headers }, async (answer) => {
+      const start = [`HTTP/1.1 ${answer.statusCode} X`];
+      for (let at = 0; at < answer.rawHeaders.length; at += 2) {
+        start.push(`${answer.rawHeaders[at]}: ${answer.rawHeaders[at + 1]}`);
+      }
+      const content = Buffer.concat(await answer.toArray());
+      resolve(Buffer.concat([Buffer.from(`${start.join("\r\n")}\r\n\r\n`), content]));
+    });
+    sent.on("error", reject).end(body);
+  });
+}
+
+test("the documents have the code of the files", () => {
+  assert.deepEqual(readdirSync(join(PACKAGE, "examples")).sort(), Object.keys(ROLES));
+  const blocksOf = (document) =>
+    [...document.matchAll(/```(?:js|ts)\n([^]*?)```/g)].map(([, code]) => code);
+  assert.deepEqual(blocksOf(GUIDE).sort(), Object.keys(ROLES).map(textOf).sort());
+  assert.deepEqual(blocksOf(README), ["query.js", "write.js"].map(textOf));
+  for (const name of ["query.js", "write.js"]) {
+    assert.equal(answerIn(README, name), answerIn(GUIDE, name));
+  }
+});
+
+test("SDK-17: an example reads its token from outside", () => {
+  for (const name of Object.keys(ROLES)) {
+    const text = textOf(name);
+    assert.match(text, /process\.env\.LOBSTER_TOKEN(?:_FILE)?\b/, name);
+    assert.doesNotMatch(text, /lob_|localhost/, name);
+    assert.match(text, /"http:\/\/127\.0\.0\.1:7600"|"https:\/\//, name);
+  }
+});
+
+test("the answers are those of the guide", async (t) => {
+  const server = await realServer(t, { content: "demo" });
+  const folder = projectFor(t);
+  const tokens = {
+    read: await server.addToken("reader", "read"),
+    write: await server.addToken("writer", "write"),
+  };
+  const start = (name, role = ROLES[name]) =>
+    runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] });
+  for (const name of ["query.js", "errors.js", "typed.ts", "write.js"]) {
+    const { output, stderr } = await start(name);
+    assert.equal(output, answerIn(GUIDE, name), stderr);
+  }
+  const made = await start("create-collection.js");
+  assert.deepEqual([made.output, made.code], ["", 0], made.stderr);
+  const file = await start("files.js");
+  assert.equal(file.output, answerIn(GUIDE, "files.js"), file.stderr);
+  assert.equal(readFileSync(join(folder, "bill.txt"), "utf8"), "24.50 EUR\n");
+
+  const again = await start("files.js");
+  assert.match(again.stderr, /^Nothing was written: .*file_exists/);
+  const refused = await start("write.js", "read");
+  assert.equal(refused.stderr.trim(), "Not saved: dryRun: forbidden (status 403)");
+  assert.deepEqual([again.code, refused.code], [1, 1]);
+});
+
+test("a write without an answer", async (t) => {
+  const server = await realServer(t, { content: "demo" });
+  const folder = projectFor(t);
+  const variables = { LOBSTER_TOKEN: await server.addToken("writer", "write") };
+  const saved = answerIn(GUIDE, "write-unknown.js");
+  assert.equal(saved, "no clear answer: connection_failed\nit is saved");
+  for (const arrives of [true, false]) {
+    const between = await falseServer(t, async (request) => {
+      const isWrite = request.startsWith("POST /v1/write ");
+      const answer = arrives || !isWrite ? await forward(server.port, request) : null;
+      return isWrite ? null : answer;
+    });
+    const { output, stderr } = await runExample(folder, "write-unknown.js", between.url, variables);
+    const missing = saved.replace("it is saved", "it is not in the history");
+    assert.equal(output, arrives ? saved : missing, stderr);
+    const writes = between.requests.filter((one) => one.startsWith("POST /v1/write "));
+    assert.equal(writes.length, 1);
+  }
+  const { output } = await runExample(folder, "write-unknown.js", server.url, variables);
+  assert.equal(output, "saved");
+});
+
+test("a connection with a private authority", async (t) => {
+  const folder = projectFor(t);
+  await makeCertificates(folder);
+  const server = await realServer(t, { content: "demo", tls: join(folder, "good") });
+  const variables = { LOBSTER_TOKEN_FILE: join(folder, "secret") };
+  writeFileSync(variables.LOBSTER_TOKEN_FILE, `${await server.addToken("reader", "read")}\n`);
+  for (const authority of ["ca.pem", "other-ca.pem"]) {
+    copyFileSync(join(folder, authority), join(folder, "company-ca.pem"));
+    const { output, stderr } = await runExample(folder, "connection.js", server.url, variables);
+    if (authority === "ca.pem") assert.equal(output, answerIn(GUIDE, "connection.js"), stderr);
+    else assert.match(stderr, /^No answer: query: certificate_refused/);
+  }
+});

@@ -1,0 +1,82 @@
+// The check of JSON before the parser of Node.js gets it.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { ProtocolError } from "../src/index.js";
+import { MAX_DEPTH, problemOf, readJson } from "../src/json.js";
+import { chanceOf } from "./support.js";
+
+const MAX_VALUES = 2_000_000;
+const ROUNDS = Number(process.env.LOBSTER_ROUNDS ?? 20_000);
+
+/** Counts commas, and lists with objects, from the parsed value. */
+function count(value) {
+  if (value === null || typeof value !== "object") return [0, 0];
+  const parts = Object.values(value).map(count);
+  const commas = Math.max(parts.length - 1, 0) + parts.reduce((sum, [one]) => sum + one, 0);
+  return [commas, 1 + parts.reduce((sum, [, one]) => sum + one, 0)];
+}
+
+test("the counts agree with a full parse, also for broken JSON", () => {
+  const { next, pick } = chanceOf(4);
+  const pieces = ['\\"', "\\\\", "\n", "\u2028", ...'"\\[]{},:aé'];
+  const text = () => Array.from({ length: next(8) }, () => pick(pieces)).join("");
+  const make = (level) => {
+    const kind = level ? next(4) : 0;
+    if (kind === 1) return Array.from({ length: next(5) }, () => make(level - 1));
+    if (kind === 2) {
+      // The number makes each name different.
+      const member = (_, at) => [`${at}x${text()}`, make(level - 1)];
+      return Object.fromEntries(Array.from({ length: next(5) }, member));
+    }
+    return pick([null, 7, text(), text(), text()]);
+  };
+  const outcome = (read) => {
+    try {
+      return JSON.stringify(read());
+    } catch (error) {
+      return error instanceof ProtocolError ? error.code : "invalid_answer";
+    }
+  };
+  const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const data = Buffer.from(JSON.stringify(make(5), null, next(2)));
+    const [commas, containers] = count(JSON.parse(data.toString()));
+    const most = pick([1, 4, 8, 40, commas, commas + 1, containers * 4]) || 1;
+    const isLarge = commas >= most || containers > Math.max(Math.floor(most / 4), 1);
+    assert.equal(problemOf(data, most), isLarge ? "too_many_values" : null, data.toString());
+    // A cut or changed text gives an error of this package, or the value of the parser.
+    const broken = Buffer.from(data.subarray(0, next(data.length + 1)));
+    if (broken.length && next(2)) broken[next(broken.length)] = pick([...Buffer.from('"\\[]{},:')]);
+    const mine = outcome(() => readJson(broken, MAX_VALUES));
+    const other = outcome(() => JSON.parse(strict.decode(broken)));
+    assert.equal(mine, other, broken.toString("latin1"));
+  }
+});
+
+test("the depth has a limit", () => {
+  const nested = (depth) => Buffer.from("[".repeat(depth) + "]".repeat(depth));
+  assert.equal(problemOf(nested(MAX_DEPTH), MAX_VALUES), null);
+  assert.equal(problemOf(nested(MAX_DEPTH + 1), MAX_VALUES), "invalid_answer");
+});
+
+test("the number of values has a limit", () => {
+  // The list around them also counts.
+  const lists = MAX_VALUES / 4 - 1;
+  const kinds = [
+    ["0", MAX_VALUES],
+    ["[]", lists],
+    ["{}", lists],
+  ];
+  for (const [one, most] of kinds) {
+    const list = (size) => Buffer.from(`[${Array(size).fill(one).join()}]`);
+    assert.equal(readJson(list(most), MAX_VALUES).length, most);
+    const expected = { code: "too_many_values", message: /2000000 values.*maxRows.*maxValues/s };
+    assert.throws(() => readJson(list(most + 1), MAX_VALUES), expected);
+    assert.equal(readJson(list(most + 1), MAX_VALUES + 4).length, most + 1);
+  }
+  // Commas and brackets in a text are not values.
+  const text = ', [ { \\ " '.repeat(MAX_VALUES / 2);
+  assert.deepEqual(readJson(Buffer.from(JSON.stringify([text, "\\"])), MAX_VALUES), [text, "\\"]);
+});
