@@ -156,9 +156,25 @@ function hasWrongId(change) {
   return id !== undefined && id !== null && !isId(JSON.isRawJSON(id) ? id.rawJSON : id);
 }
 
+/** Is there an `expected` without a field? Without the member, a write compares nothing. */
+function hasWrongExpected(change) {
+  if (change === null || typeof change !== "object" || !("expected" in change)) return false;
+  const { expected } = change;
+  if (expected === null || typeof expected !== "object" || Array.isArray(expected)) return true;
+  return JSON.isRawJSON(expected) || !Object.keys(expected).length;
+}
+
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
-  const copy = copyOf(operation, changes, 1);
+  const copy = copyOf(operation, changes, 1, "expected");
+  const wrong = copy.findIndex(hasWrongExpected);
+  if (wrong >= 0) {
+    refuse(
+      operation,
+      `expected in change ${wrong + 1} must be an object with at least one field. For a write ` +
+        "that compares nothing, leave expected out",
+    );
+  }
   if (copy.some(hasWrongId)) {
     refuse(
       operation,

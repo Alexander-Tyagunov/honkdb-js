@@ -91,7 +91,10 @@ export interface UpdateChange {
   readonly op: "update";
   readonly collection: string;
   readonly id: Int | string;
-  /** Values that you read before. With another value now, the server saves nothing. */
+  /**
+   * Values that you read before. With another value now, the server saves nothing. The client
+   * refuses it without a field. Leave it out for a write that compares nothing.
+   */
   readonly expected?: InputRecord;
   readonly record: InputRecord;
 }
@@ -100,7 +103,10 @@ export interface DeleteChange {
   readonly op: "delete";
   readonly collection: string;
   readonly id: Int | string;
-  /** Values that you read before. With another value now, the server saves nothing. */
+  /**
+   * Values that you read before. With another value now, the server saves nothing. The client
+   * refuses it without a field. Leave it out for a write that compares nothing.
+   */
   readonly expected?: InputRecord;
 }
 
