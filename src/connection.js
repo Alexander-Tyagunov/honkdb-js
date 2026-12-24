@@ -297,7 +297,7 @@ export class Transport {
       // and `request.destroy` does nothing.
       // A connection keeps this object as long as it is open, so it has nothing of the request.
       const current = { socket: null };
-      const request = startRequest({
+      let request = startRequest({
         agent: this.#agent,
         method,
         path,
@@ -311,7 +311,9 @@ export class Transport {
       const stop = () => {
         isOver = true;
         current.socket?.destroy();
-        request.destroy();
+        request?.destroy();
+        // It has the headers, and a tool for errors can record the variables of the next lines.
+        request = null;
       };
       const done = (error, canReuse = false) => {
         if (isOver) return;
