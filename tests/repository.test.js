@@ -14,7 +14,8 @@ const MADE = [".git", "node_modules"];
 // The words are in two parts, so that this file does not find itself.
 const SECRETS = new RegExp(
   [
-    "lob" + "_[0-9a-f]{16}",
+    // Not a sample that has only one character, such as the wrong token of the cases.
+    "lob" + "_(?!([0-9a-f])\\1+\\b)[0-9a-f]{16}",
     "BEGIN" + " [A-Z ]*PRIVATE KEY",
     "gh" + "[pousr]_[A-Za-z0-9]{20}",
     "github" + "_pat_\\w{20}",
@@ -46,9 +47,9 @@ function anchorsOf(text) {
 }
 
 test("no secret and no private place", () => {
-  const zeros = "0".repeat(40);
+  const end = "0123456789".repeat(4);
   for (const secret of ["lob_", "ghp_", "github_pat_", "pypi-", "npm_", "AKIA", "sk-"]) {
-    assert.match(secret + zeros, SECRETS);
+    assert.match(secret + end, SECRETS);
   }
   assert.match("-----BEGIN EC " + "PRIVATE KEY", SECRETS);
   assert.match("https://a:b" + "@github.com", SECRETS);
@@ -83,7 +84,9 @@ test("the form of the files", () => {
 
 test("each link to a file has its target", () => {
   let count = 0;
-  for (const path of files.filter((name) => name.endsWith(".md"))) {
+  // The links of the copied file are for the folders of LobsterDB.
+  const own = files.filter((name) => name.endsWith(".md") && !name.startsWith(CONTRACT));
+  for (const path of own) {
     for (const [, link] of textOf(path).matchAll(/\]\(([^)\s]+)\)/g)) {
       if (link.startsWith("https://")) continue;
       const [name, anchor] = link.split("#");

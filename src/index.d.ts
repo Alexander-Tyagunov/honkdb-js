@@ -145,9 +145,8 @@ export interface ClientOptions {
   /** From 1 to 256. 10 without a value. */
   readonly maxConnections?: number | undefined;
   /**
-   * If a faulty server or proxy sends an answer that no request asked for, a reused connection can
-   * mix up answers. For a client shared by several users behind a proxy, turn on a new connection
-   * for every request with `false`. This is slower. Without a value, it is `true`.
+   * `true` without a value. With `false`, the client opens a new connection for each request, which
+   * is slower.
    */
   readonly reuseConnections?: boolean | undefined;
   /** The number of values in one answer. 2,000,000 without a value. */
@@ -260,7 +259,8 @@ export interface WriteResult {
 /** A record before and after a change. A state is `null` when there is no record. */
 export interface TriedRecord {
   readonly collection: string;
-  readonly id: Int;
+  /** A new record has none when the role of the token has rules for single records. */
+  readonly id?: Int;
   readonly before: RecordValues | null;
   readonly after: RecordValues | null;
 }
@@ -450,7 +450,7 @@ export class BusyError extends LobsterError {
 export class ServerError extends LobsterError {
   readonly name: "ServerError";
 }
-/** The answer is not a valid answer of a LobsterDB server. */
+/** The answer is not one of a LobsterDB server, or not one to this request. */
 export class ProtocolError extends LobsterError {
   readonly name: "ProtocolError";
 }

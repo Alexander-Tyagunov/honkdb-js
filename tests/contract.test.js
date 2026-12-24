@@ -352,7 +352,6 @@ test("only the reads of the contract are sent again", () => {
   for (const [name, request] of Object.entries(all)) {
     const route = `${request.method} ${request.path.split("?")[0]}`;
     assert.ok(contract.has(route), route);
-    // A health check must show the first failure. A dry run has the route of a write.
-    assert.equal(request.canRetry, contract.get(route) && name !== "isUp", name);
+    assert.equal(request.canRetry, contract.get(route), name);
   }
 });

@@ -14,16 +14,18 @@ import { chanceOf, pause } from "./support.js";
 
 const SEED = Number(process.env.LOBSTER_SEED ?? 1);
 const ROUNDS = Number(process.env.LOBSTER_ROUNDS ?? 8000);
-const FIRST = "HTTP/1.1 200 OK\r\nLobster-Api-Version: 1\r\n";
+const CHECK = "0123456789abcdef".repeat(2);
+const LINE = `Lobster-Request-Check: ${CHECK}\r\n`;
+const FIRST = `HTTP/1.1 200 OK\r\n${LINE}Lobster-Api-Version: 1\r\n`;
 const ACTIONS = { sending: () => {}, accept: () => true };
 const LENGTH = "Content-Length: 5\r\n";
 const CHUNKED = "Transfer-Encoding: chunked\r\n";
-const BUSY = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nRetry-After: 5\r\n\r\n";
+const BUSY = `HTTP/1.1 503 Busy\r\n${LINE}Content-Length: 0\r\nRetry-After: 5\r\n\r\n`;
 const GOOD = [
   `${FIRST}${LENGTH}\r\nhello`,
   `${FIRST}${CHUNKED}\r\n3\r\nabc\r\n2;x\r\nde\r\n0\r\n\r\n`,
   `HTTP/1.1 100 Continue\r\n\r\n${BUSY}`,
-  "HTTP/1.1 304 No\r\n\r\n",
+  `HTTP/1.1 304 No\r\n${LINE}\r\n`,
 ];
 const HOSTILE = {
   "two lengths": `${FIRST}${LENGTH}Content-Length: 6\r\n\r\nhello!`,
@@ -35,10 +37,10 @@ const HOSTILE = {
   "a line that continues": `${FIRST}${LENGTH}X: a\r\n b\r\n\r\nhello`,
   "a space before the colon": `${FIRST}Content-Length : 5\r\n\r\nhello`,
   "LF after a header": `${FIRST}Content-Length: 5\nX: 1\r\n\r\nhello`,
-  "LF after the first line": `HTTP/1.1 200 OK\n${LENGTH}\r\nhello`,
+  "LF after the first line": `HTTP/1.1 200 OK\n${LINE}${LENGTH}\r\nhello`,
   "LF after the size of a chunk": `${FIRST}${CHUNKED}\r\n5\nhello\r\n0\r\n\r\n`,
   "CR in a header": `${FIRST}X: a\rb\r\n${LENGTH}\r\nhello`,
-  "HTTP/1.0": `HTTP/1.0 200 OK\r\n${LENGTH}\r\nhello`,
+  "HTTP/1.0": `HTTP/1.0 200 OK\r\n${LINE}${LENGTH}\r\nhello`,
   "two types": `${FIRST}${LENGTH}Content-Type: a\r\nContent-Type: b\r\n\r\nhello`,
   "a long head": `${FIRST}X: ${"a".repeat(33_000)}\r\n${LENGTH}\r\nhello`,
   "a length with a sign": `${FIRST}Content-Length: +5\r\n\r\nhello`,
@@ -131,7 +133,7 @@ async function cutServer(t) {
     const limits = { maxConnections: 1, connectTimeout: 5000 };
     const transport = new Transport(endpoint, null, limits);
     const send = async (path) => {
-      const answer = new Answer(100_000, 1);
+      const answer = new Answer(100_000, 1, CHECK);
       const request = { method: "GET", path, headers: () => ["Host", "127.0.0.1"], body: null };
       await transport.exchange(AbortSignal.timeout(20_000), request, answer, ACTIONS);
       return answer.status + answer.body.toString("latin1");
@@ -225,7 +227,7 @@ test("a flag of Node.js does not make the reader less strict", async (t) => {
       const headers = () => ["Host", "127.0.0.1"];
       const request = { method: "GET", path: "/", headers, body: null };
       const signal = AbortSignal.timeout(5000);
-      await transport.exchange(signal, request, new Answer(1000, 1), actions).then(
+      await transport.exchange(signal, request, new Answer(1000, 1, "${CHECK}"), actions).then(
         () => seen.mine.push(name),
         () => {},
       );
@@ -276,7 +278,7 @@ test("an idle connection keeps nothing of the last answer", async (t) => {
       gc();
       seen.push(process.memoryUsage().arrayBuffers > ${size});
     };
-    let answer = new Answer(${size}, 1);
+    let answer = new Answer(${size}, 1, "${CHECK}");
     await send(answer);
     await look();
     answer = null;

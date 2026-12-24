@@ -11,6 +11,7 @@ import * as sdk from "../src/index.js";
 import { outputOf, PACKAGE } from "./programs.js";
 import {
   answer,
+  checkOf,
   clientFor,
   fails,
   falseServer,
@@ -19,6 +20,7 @@ import {
   MARKER,
   OK,
   realServer,
+  withCheck,
   WRITE,
 } from "./support.js";
 
@@ -50,9 +52,9 @@ test("TLS", async (t) => {
     const server = createServer(tlsOf("good"), (socket) => {
       connections += 1;
       socket.on("error", () => {});
-      socket.once("data", () => {
+      socket.once("data", (head) => {
         socket.pause();
-        socket.write(refused);
+        socket.write(withCheck(refused, checkOf(head.toString("latin1"))));
       });
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

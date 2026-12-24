@@ -27,6 +27,8 @@ function request(operation, method, path, decodeAnswer, more = {}) {
     changesData: false,
     hasToken: true,
     canRetry: true,
+    // A look at the server. It must show a stopped or a busy server at once.
+    isLook: false,
     isFile: false,
     maxAnswer: MAX_ANSWER,
     ...more,
@@ -34,9 +36,9 @@ function request(operation, method, path, decodeAnswer, more = {}) {
 }
 
 /** Returns the names and the values of the headers in one list, as node:http takes them. */
-export function headersOf({ body, contentType, fileName, hasToken }, authority, secret) {
+export function headersOf({ body, contentType, fileName, hasToken }, authority, secret, check) {
   const headers = ["Host", authority, "User-Agent", "lobsterdb-javascript"];
-  headers.push("Accept-Encoding", "identity");
+  headers.push("Accept-Encoding", "identity", "Lobster-Request-Check", check);
   if (body) headers.push("Content-Type", contentType, "Content-Length", String(body.length));
   if (fileName !== null) headers.push("Lobster-File-Name", fileName);
   if (hasToken) headers.push("Authorization", secret());
@@ -225,7 +227,7 @@ export function backup() {
 export function isUp(operation) {
   const path = { health: "/healthz", ready: "/readyz" }[operation];
   // These need no token, so they do not get one.
-  return request(operation, "GET", path, () => true, { hasToken: false, canRetry: false });
+  return request(operation, "GET", path, () => true, { hasToken: false, isLook: true });
 }
 
 function whole(operation, value, name, least = 1n) {

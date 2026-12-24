@@ -32,9 +32,8 @@ export class Client {
   #waiting = [];
 
   /**
-   * If a faulty server or proxy sends an answer that no request asked for, a reused connection can
-   * mix up answers. For a client shared by several users behind a proxy, turn on a new connection
-   * for every request: `reuseConnections: false`. This is slower.
+   * The client uses a connection again. With `reuseConnections: false`, it opens a new one for each
+   * request, which is slower.
    */
   constructor(url, token, options) {
     settings.refuseBrowser();
@@ -244,13 +243,15 @@ export class Client {
   #exchange(call, answer) {
     const { request, signal } = call;
     const { method, path, body } = request;
+    const { authority } = this.#endpoint;
     // A function, because the variables of the transport must not have the token.
-    const headers = () => requests.headersOf(request, this.#endpoint.authority, this.#secret);
+    const headers = () => requests.headersOf(request, authority, this.#secret, answer.check);
     return this.#transport.exchange(signal, { method, path, headers, body }, answer, {
       sending: () => {
         call.wasSent = true;
       },
       accept: (complete) => call.accept(complete),
+      needsNew: call.needsNew,
     });
   }
 }

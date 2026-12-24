@@ -24,6 +24,7 @@ const USUAL = new Set([
   "keep-alive",
   "lobster-api-version",
   "lobster-replayed",
+  "lobster-request-check",
   "lobster-request-id",
   "retry-after",
   "server",
@@ -34,6 +35,11 @@ const USUAL = new Set([
   "x-content-type-options",
 ]);
 const KEEP_ALIVE = /^timeout=[0-9]{1,5}(?:, ?max=[0-9]{1,5})?$/i;
+const CHECK = "lobster-request-check";
+export const CHECK_FAILED = "request_check_failed";
+const CHECK_DETAIL =
+  "the answer does not have the value of this request. " +
+  "The server must support Lobster-Request-Check";
 const SINGLE = ["content-length", "transfer-encoding", "content-type", "content-encoding"];
 
 /** Only the code of a system error stays, because its text can have an address. */
@@ -158,31 +164,44 @@ class Connections extends Agent {
     super.reuseSocket(socket, request);
   }
 
+  closeIdle() {
+    for (const socket of this.idle) socket.destroy();
+  }
+
   close() {
     this.#isClosed = true;
-    for (const socket of this.idle) socket.destroy();
+    this.closeIdle();
   }
 }
 
-/** Refuses an answer that two programs could read in two ways. */
+/**
+ * Refuses an answer to another request, and one that two programs could read in two ways. `answer`
+ * gets the status and the headers only after the first check.
+ */
 function checkHead(answer, response) {
-  const { headers } = answer;
-  const { rawHeaders } = response;
-  answer.status = response.statusCode;
-  const isKnown = answer.status >= 200 && answer.status <= 599;
+  const { rawHeaders, statusCode: status } = response;
+  const headers = new Map();
+  const checks = [];
+  let isDouble = false;
+  const isKnown = status >= 200 && status <= 599;
   if (response.httpVersion !== "1.1" || !isKnown) throw wrong("this is not an answer of HTTP/1.1");
   for (let at = 0; at < rawHeaders.length; at += 2) {
     const name = rawHeaders[at].toLowerCase();
-    if (SINGLE.includes(name) && headers.has(name)) {
-      throw wrong("the answer has a header two times");
-    }
+    if (name === CHECK) checks.push(rawHeaders[at + 1]);
+    if (SINGLE.includes(name) && headers.has(name)) isDouble = true;
     headers.set(name, rawHeaders[at + 1]);
   }
+  if (checks.length !== 1 || checks[0] !== answer.check) {
+    throw new ProtocolError(CHECK_FAILED, { detail: CHECK_DETAIL });
+  }
+  if (isDouble) throw wrong("the answer has a header two times");
+  answer.status = status;
+  answer.headers = headers;
   if ((headers.get("content-encoding") ?? "identity").toLowerCase() !== "identity") {
     // The client never asks for compression, so a small answer cannot become a large one.
     throw wrong("the answer is compressed");
   }
-  if (answer.status === 204 || answer.status === 304) return;
+  if (status === 204 || status === 304) return;
   const length = headers.get("content-length");
   const coding = headers.get("transfer-encoding");
   const isClear =
@@ -215,9 +234,11 @@ export class Answer {
   #body = Buffer.alloc(0);
   #size = 0;
 
-  constructor(maxBody, maxValues) {
+  /** `check` is the random value of the request. The answer must have the same one. */
+  constructor(maxBody, maxValues, check) {
     this.maxBody = maxBody;
     this.maxValues = maxValues;
+    this.check = check;
   }
 
   get body() {
@@ -278,11 +299,11 @@ export class Transport {
 
   /**
    * Sends a request and fills `answer`. `headers()` returns the headers with the token. `sending`
-   * runs before the first byte goes out.
+   * runs before the first byte goes out. With `needsNew`, it uses no idle connection.
    * `accept(answer)` looks at the complete answer. The connection stays open only if it returns
    * `true`.
    */
-  async exchange(signal, { method, path, headers, body }, answer, { sending, accept }) {
+  async exchange(signal, { method, path, headers, body }, answer, { sending, accept, needsNew }) {
     if (this.#agent.idle.length && !signal.aborted) {
       // Bytes can wait in the system while the program does other work. Between two turns of
       // `setImmediate`, Node.js reads them, and `refuseData` closes that connection.
@@ -297,6 +318,7 @@ export class Transport {
       // and `request.destroy` does nothing.
       // A connection keeps this object as long as it is open, so it has nothing of the request.
       const current = { socket: null };
+      if (needsNew) this.#agent.closeIdle();
       let request = startRequest({
         agent: this.#agent,
         method,

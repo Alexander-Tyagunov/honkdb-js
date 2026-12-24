@@ -7,7 +7,8 @@ runs in Node.js 22.24 or a later 22, 24.24 or a later 24, or 26.15.1 or later.
 package has no file for a browser, and the client refuses to start in one.
 
 **There is no release yet.** The package is not published, and the names can change until then. The server needs version
-1 of the [HTTP API](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/api/README.md).
+1 of the [HTTP API](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/api/README.md) and must support its
+header `Lobster-Request-Check`. The client refuses the answers of other servers.
 
 ## Query
 
@@ -88,8 +89,6 @@ The client never sends a write again. After an `UnknownOutcomeError`, the change
 - For another computer, the address needs `https`. The client connects to `localhost` as 127.0.0.1, never ::1.
 - Use plain http only on the same computer, and start the server before the client. On a computer that other people use,
   don't leave a client running while the server is stopped.
-- For a client shared by several users behind a proxy, turn on a new connection for every request with
-  `reuseConnections: false`. The [guide](docs/guide.md#one-connection-for-several-requests) gives the reason.
 - Give the client a token with the smallest role that is sufficient.
 
 [SECURITY.md](SECURITY.md) says how to report a problem, and what the client does not protect.

@@ -1,5 +1,7 @@
 // One operation with its attempts: which errors there are, and when to try again.
 
+import { randomBytes } from "node:crypto";
+
 import { readServerError, requestIdOf } from "./decode.js";
 import {
   AuthError,
@@ -13,7 +15,7 @@ import {
   ServerError,
   UnknownOutcomeError,
 } from "./errors.js";
-import { Answer } from "./connection.js";
+import { Answer, CHECK_FAILED } from "./connection.js";
 import { checkSignal, checkTime } from "./settings.js";
 
 const MAX_WAIT = 10_000;
@@ -77,6 +79,8 @@ function inOperation(source, operation) {
 /** Decides if there is another attempt. Use `stop` when the operation is over. */
 export class Call {
   wasSent = false;
+  /** After an answer to another request, the next attempt opens a connection of its own. */
+  needsNew = false;
   #controller = new AbortController();
   #end;
   #timer;
@@ -93,7 +97,8 @@ export class Call {
     const usual = request.isFile ? limits.fileTimeout : limits.timeout;
     const time = timeout === undefined ? usual : checkTime(timeout);
     this.#outer = checkSignal(signal);
-    this.#retries = request.canRetry ? limits.retries : 0;
+    const most = request.isLook ? 1 : limits.retries;
+    this.#retries = request.canRetry ? Math.min(most, limits.retries) : 0;
     this.#maxValues = limits.maxValues;
     this.#reuse = limits.reuseConnections;
     this.#end = performance.now() + time;
@@ -115,7 +120,9 @@ export class Call {
   }
 
   answer() {
-    return new Answer(this.request.maxAnswer, this.#maxValues);
+    // A new value for each attempt. Thus a late answer to the last one does not fit either.
+    const check = randomBytes(16).toString("hex");
+    return new Answer(this.request.maxAnswer, this.#maxValues, check);
   }
 
   /**
@@ -134,7 +141,7 @@ export class Call {
     if (answer.status === 200) return { value: this.#value };
     const error = refusal(request, answer);
     if (request.changesData && !saysNotSaved(answer)) throw this.#unknown(error);
-    if (![429, 503].includes(answer.status)) throw error;
+    if (![429, 503].includes(answer.status) || request.isLook) throw error;
     return this.#wait(error, answer.headers.get("retry-after"));
   }
 
@@ -142,7 +149,17 @@ export class Call {
   failed(source) {
     const error = inOperation(source, this.request.operation);
     if (this.request.changesData && this.wasSent) throw this.#unknown(error);
+    if (error.code === CHECK_FAILED && !this.needsNew) {
+      this.needsNew = true;
+      return this.#wait(error);
+    }
     if (!(error instanceof ConnectionFailed) || error.code === "certificate_refused") throw error;
+    if (this.request.isLook) {
+      // The server can close an idle connection at any time. Thus only a request that went out gets
+      // another attempt, and not one that found no server.
+      if (!this.wasSent) throw error;
+      this.needsNew = true;
+    }
     return this.#wait(error);
   }
 

@@ -70,6 +70,8 @@ function forward(port, text) {
     const sent = send({ host: "127.0.0.1", port, method, path, headers }, async (answer) => {
       const start = [`HTTP/1.1 ${answer.statusCode} X`];
       for (let at = 0; at < answer.rawHeaders.length; at += 2) {
+        // The false server in between adds this header again.
+        if (/^lobster-request-check$/i.test(answer.rawHeaders[at])) continue;
         start.push(`${answer.rawHeaders[at]}: ${answer.rawHeaders[at + 1]}`);
       }
       const content = Buffer.concat(await answer.toArray());

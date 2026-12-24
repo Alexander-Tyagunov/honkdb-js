@@ -127,14 +127,19 @@ test("a second answer that waits in the system is not for the next request", asy
     const [ok, wrong] = process.argv.slice(1).map((one) => Buffer.from(one, "base64"));
     const server = require("node:net").createServer((socket) => {
       socket.on("error", () => {});
-      socket.on("data", () => { socket.write(ok); setTimeout(() => socket.write(wrong), 30); });
+      socket.on("data", (request) => {
+        const [line] = /Lobster-Request-Check: .+\\r\\n/.exec(request);
+        const at = ok.indexOf("\\n") + 1;
+        socket.write(Buffer.concat([ok.subarray(0, at), Buffer.from(line), ok.subarray(at)]));
+        setTimeout(() => socket.write(wrong), 30);
+      });
     });
     server.listen(0, "127.0.0.1", () => console.log(server.address().port));`;
   const parts = ["-e", code, OK.toString("base64"), wrong.toString("base64")];
   const child = start("node", parts, { stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => child.kill());
   const port = await new Promise((resolve) => child.stdout.once("data", (text) => resolve(+text)));
-  const client = clientFor(t, `http://127.0.0.1:${port}`);
+  const client = clientFor(t, `http://127.0.0.1:${port}`, { retries: 0 });
   for (let round = 0; round < 5; round += 1) {
     assert.deepEqual((await client.query("things")).rows, [[1]]);
     const end = performance.now() + 100;

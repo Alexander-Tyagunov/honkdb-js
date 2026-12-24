@@ -6,6 +6,7 @@
 // gives to its caller, so it writes the body again from that.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
@@ -281,6 +282,10 @@ async function start(t, flags, more) {
 function prepare(source, clientOf) {
   if (source.raw) throw new Left("raw");
   if (OTHER_PATHS.includes(pathOf(source))) throw new Left("no operation for the address");
+  // The client sends a value of its own, and compares it.
+  source.headers = (source.headers ?? []).filter(
+    ([name, value]) => name !== "Lobster-Request-Check" || !/^[0-9a-f]{32}$/.test(value),
+  );
   // First the token, which takes its header out of the case.
   const client = clientOf(source);
   return { client, action: actionOf(source) };
@@ -350,6 +355,16 @@ const files = readdirSync(CASES).filter((file) => file.endsWith(".json"));
 
 // The folder also has other files, so it can be there without a case.
 test("the repository has the cases", () => assert.ok(files.length > 1, "no cases"));
+
+test("the copy of the cases has no damage", () => {
+  const lines = readFileSync(new URL("SHA256SUMS", CASES), "utf8").trimEnd().split("\n");
+  assert.ok(lines.length > files.length);
+  for (const line of lines) {
+    const [digest, name] = line.split("  ");
+    const data = readFileSync(new URL(name, CASES));
+    assert.equal(createHash("sha256").update(data).digest("hex"), digest, name);
+  }
+});
 
 for (const name of files.map((file) => file.slice(0, -".json".length)).sort()) {
   if (name === "setup") continue;

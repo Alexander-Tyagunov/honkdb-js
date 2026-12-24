@@ -60,7 +60,7 @@ Make one client for the program, and call `close()` at the end. `await using` cl
 | `link customers` | the id, as an `int` | `new Param("link customers", 981)` |
 | `date` | `string`, such as `2026-12-24` | `new Param("date", "2026-12-24")` |
 | `timestamp` | `string` in UTC, such as `2026-12-24T04:33:42.5Z` | `Date` |
-| `appointment` | `string`, with the zone in brackets | `new Param("appointment", "2027-05-03T09:00[Europe/Paris]")` |
+| `appointment` | `string`, with the zone in brackets | `new Param("appointment", "2027-05-03T09:00:00[Europe/Paris]")` |
 | `file` | an object with `name`, `type` and `size` | not possible |
 | `json` | the value. A number above 2^53 in it loses digits | not possible |
 | null | `null` | `null` |
@@ -241,7 +241,7 @@ Each error of the client is a `LobsterError`.
 | `RequestError` | the server refused the request | no |
 | `BusyError` | the server is busy, or the token sent too many requests | no |
 | `ServerError` | the server failed. For a write, this is only a full disk | no |
-| `ProtocolError` | the answer is not one of this API, or it is too large | no |
+| `ProtocolError` | the answer is not one of this API, not one to this request, or too large | no |
 | `UnknownOutcomeError` | a write was sent, and there is no clear answer | **yes** |
 
 ```js
@@ -336,13 +336,27 @@ try {
 - The client uses no proxy, also when a variable such as `HTTPS_PROXY` names one. It follows no redirect.
 - `signal` in the options of a call takes an `AbortSignal`, and `timeout` sets the time of one call.
 - `ready()` tells if the server can answer queries, and `health()` if it runs. They send no token. They are also `false`
-  when the client refuses the certificate. The error of a query tells the reason.
+  when the client refuses the certificate. The error of a query tells the reason. When a proxy answers instead of the
+  server, they give a `ProtocolError`, see [below](#an-answer-to-another-request).
 
 ### One connection for several requests
 
-The client uses a connection again. If a faulty server or proxy sends an answer that no request asked for, a reused
-connection can mix up answers. For a client shared by several users behind a proxy, turn on a new connection for every
-request: `reuseConnections: false`. This is slower.
+The client uses a connection again. With `reuseConnections: false`, it opens a new one for each request. This is
+slower.
+
+### An answer to another request
+
+Each request has a new random value in the header `Lobster-Request-Check`, and the server sends it back. The client
+compares it before it uses the status, a header or the body of the answer. When the value is missing, different or there
+two times, the client closes the connection. It sends a read one more time, on a new connection. If that fails too:
+
+- a read gives a `ProtocolError` with the code `request_check_failed`;
+- a write gives an `UnknownOutcomeError`, because the server can have saved it. The client does not send it again.
+
+**The server must support this header.** With an older one, each call fails like this. An answer that a proxy makes
+itself, for example with the status 502, has no value either, so the error does not show its status or its text.
+
+The value does not prove who the server is. Only `https` does.
 
 ## Types
 
@@ -392,11 +406,11 @@ The types also need those of Node.js or of the DOM, for `AbortSignal`.
 | Lists and objects inside of each other, in an answer | 128 levels |
 
 After a broken connection, or when the server is busy, the client sends a read again: at most two times, or `retries`
-times, and never after the end of `timeout`. These calls are never sent again:
+times, and never after the end of `timeout`. Other rules hold for these calls:
 
-- `write`, `dryRun`, `uploadFile` and `backup`;
-- `health` and `ready`;
-- a read with the status 502 or 504, which comes from a proxy.
+- `write`, `dryRun`, `uploadFile` and `backup` are never sent again.
+- `health` and `ready` are sent one more time at most, and only when the connection broke after the request went out, or
+  when the answer is one to another request. A busy server, or one that is not there, gives `false` at once.
 
 The client refuses Node.js 26.0 to 26.15.0, because their JSON parser can damage the memory. Only the update of Node.js
 repairs this. The client also counts the levels and the values of an answer before it reads the JSON. That limits the

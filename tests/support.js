@@ -55,12 +55,30 @@ export async function realServer(t, options = {}) {
   return { url, port, token, folder, addToken };
 }
 
+/** Adds the header to the first answer in the bytes that is not an early one. */
+export function withCheck(data, value) {
+  const bytes = Buffer.from(data);
+  const start = /HTTP\/1\.1 [2-9][0-9]{2}[^\r\n]*\r\n/.exec(bytes.toString("latin1", 0, 5000));
+  if (!start) return bytes;
+  const at = start.index + start[0].length;
+  const line = Buffer.from(`Lobster-Request-Check: ${value}\r\n`);
+  return Buffer.concat([bytes.subarray(0, at), line, bytes.subarray(at)]);
+}
+
+/** The random value of a request. */
+export function checkOf(request) {
+  const found = [...request.matchAll(/\r\nLobster-Request-Check: ([0-9a-f]{32})\r\n/g)];
+  assert.equal(found.length, 1);
+  return found[0][1];
+}
+
 /**
  * Gives each request to `reply(request, count)`, which returns bytes, or `null` to close. `extra`
- * gets the socket after each answer.
+ * gets the socket after each answer. The server adds the random value of the request to each
+ * answer, but not when `hasCheck` is `false`.
  */
 export async function falseServer(t, reply, options = {}) {
-  const { tls, extra, host = "127.0.0.1", port: place = 0 } = options;
+  const { tls, extra, host = "127.0.0.1", port: place = 0, hasCheck = true } = options;
   // `received` also has bytes that are no request, but only the first ones.
   const found = { requests: [], received: "", connections: 0 };
   const sockets = new Set();
@@ -86,7 +104,9 @@ export async function falseServer(t, reply, options = {}) {
           return;
         }
         if (socket.destroyed) return;
-        socket.write(next);
+        // A program that is not our client sends no value.
+        const isOurs = hasCheck && request.includes("Lobster-Request-Check");
+        socket.write(isOurs ? withCheck(next, checkOf(request)) : next);
         await extra?.(socket);
       }
     });
