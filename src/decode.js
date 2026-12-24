@@ -220,6 +220,18 @@ function typed(entries, types, collection) {
 
 const triggersOf = (body) => listOf(body, "triggers", isObject, []).map(plainValue);
 
+/** Reads for how many milliseconds the server knows the key of a write, or `null`. */
+export function decodeKeyTime(answer) {
+  const { idempotency = null } = readObject(answer);
+  if (idempotency === null) return null;
+  const seconds = isObject(idempotency) ? (idempotency.seconds ?? null) : 0;
+  if (seconds === null) return null;
+  if (!Number.isSafeInteger(seconds) || seconds < 1) {
+    throw new ProtocolError(null, { detail: "the answer has no valid 'idempotency'" });
+  }
+  return seconds * 1000;
+}
+
 export function decodeWrite(answer) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "committed", (value) => value === true);
@@ -234,6 +246,7 @@ export function decodeWrite(answer) {
     defaults: typed(listOf(body, "defaults", isObject, []), types),
     defaultsComplete: field(body, "defaults_complete", isFlag, true),
     triggers: triggersOf(body),
+    replayed: isReplayed,
   };
   return hide(written, "defaults", "triggers");
 }

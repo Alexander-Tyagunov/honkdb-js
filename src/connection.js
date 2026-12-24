@@ -230,6 +230,8 @@ function isUsual({ headers }, { rawHeaders }) {
 /** What the server sent. It has nothing of node:http in it, because errors and results use it. */
 export class Answer {
   status = 0;
+  /** The connection ended inside of the answer. */
+  isCut = false;
   headers = new Map();
   #body = Buffer.alloc(0);
   #size = 0;
@@ -261,8 +263,8 @@ export class Answer {
 }
 
 /**
- * Reads a response into `answer`, and then calls `done(error, canReuse)`. `accept` runs before
- * another request can get the connection.
+ * Reads a response into `answer`, and then calls `done(error, canReuse, isCut)`. `accept` runs
+ * before another request can get the connection.
  */
 function read(response, answer, accept, done) {
   checkHead(answer, response);
@@ -274,7 +276,7 @@ function read(response, answer, accept, done) {
       done(error);
     }
   });
-  response.on("error", () => done(wrong("the answer is not complete")));
+  response.on("error", () => done(wrong("the answer is not complete"), false, true));
   response.on("end", () => {
     try {
       if (response.rawTrailers.length) throw wrong("the answer has headers at its end");
@@ -299,7 +301,8 @@ export class Transport {
 
   /**
    * Sends a request and fills `answer`. `headers()` returns the headers with the token. `sending`
-   * runs before the first byte goes out. With `needsNew`, it uses no idle connection.
+   * runs before the first byte goes out, and its error stops the request. With `needsNew`, it uses
+   * no idle connection.
    * `accept(answer)` looks at the complete answer. The connection stays open only if it returns
    * `true`.
    */
@@ -337,8 +340,9 @@ export class Transport {
         // It has the headers, and a tool for errors can record the variables of the next lines.
         request = null;
       };
-      const done = (error, canReuse = false) => {
+      const done = (error, canReuse = false, isCut = false) => {
         if (isOver) return;
+        answer.isCut = isCut;
         // Without the last check, the rest of a request would become the next one.
         if (error || !canReuse || early || !request.writableFinished) stop();
         isOver = true;
@@ -350,7 +354,12 @@ export class Transport {
       request.on("error", (error) => done(failed(error)));
       request.once("socket", (socket) => {
         current.socket = socket;
-        if (!isOver) sending();
+        if (isOver) return;
+        try {
+          sending();
+        } catch (error) {
+          done(error);
+        }
       });
       request.on("upgrade", (_, socket) => {
         socket.destroy();

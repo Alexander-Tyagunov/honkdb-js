@@ -155,6 +155,11 @@ export interface ClientOptions {
   readonly reuseConnections?: boolean | undefined;
   /** The number of values in one answer. 2,000,000 without a value. */
   readonly maxValues?: number | undefined;
+  /**
+   * `false` without a value. With `true`, each write has a random key, and the client sends it
+   * again after a lost answer. The server saves it one time.
+   */
+  readonly writeKeys?: boolean | undefined;
 }
 
 export interface CallOptions {
@@ -264,6 +269,11 @@ export interface WriteResult {
    */
   readonly defaultsComplete: boolean;
   readonly triggers: TriggerRun[];
+  /**
+   * `true` when an earlier try of this call had already saved the changes. The server then repeats
+   * its answer, without the values in `defaults` and `triggers`.
+   */
+  readonly replayed: boolean;
 }
 
 /** A record before and after a change. A state is `null` when there is no record. */
@@ -346,8 +356,8 @@ export class Client {
     options?: QueryOptions,
   ): Promise<Result<Row>>;
   /**
-   * Saves all changes in one transaction, or none. The client never sends a write again. After an
-   * {@link UnknownOutcomeError}, look if it is saved before you send it again.
+   * Saves all changes in one transaction, or none. Without `writeKeys`, the client sends it one
+   * time. After an {@link UnknownOutcomeError}, look if it is saved before you send it again.
    */
   write(changes: readonly Change[], options?: WriteOptions): Promise<WriteResult>;
   /**

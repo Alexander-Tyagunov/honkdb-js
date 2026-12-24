@@ -11,6 +11,7 @@ const SOURCE = join(PACKAGE, "src");
 const FILES = [
   "call.js",
   "client.js",
+  "clocks.js",
   "connection.js",
   "decode.js",
   "edit.js",
@@ -18,6 +19,7 @@ const FILES = [
   "index.d.ts",
   "index.js",
   "json.js",
+  "keys.js",
   "requests.js",
   "settings.js",
   "wait.js",

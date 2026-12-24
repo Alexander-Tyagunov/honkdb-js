@@ -28,6 +28,8 @@ function request(operation, method, path, decodeAnswer, more = {}) {
     changesData: false,
     hasToken: true,
     canRetry: true,
+    // The server can know the write again by a key.
+    takesKey: false,
     // A look at the server. It must show a stopped or a busy server at once.
     isLook: false,
     isFile: false,
@@ -37,12 +39,14 @@ function request(operation, method, path, decodeAnswer, more = {}) {
 }
 
 /** Returns the names and the values of the headers in one list, as node:http takes them. */
-export function headersOf({ body, contentType, fileName, hasToken }, authority, secret, check) {
+export function headersOf(sent, authority, secret, check, more) {
+  const { body, contentType, fileName, hasToken } = sent;
   const headers = ["Host", authority, "User-Agent", "lobsterdb-javascript"];
   headers.push("Accept-Encoding", "identity", "Lobster-Request-Check", check);
   if (body) headers.push("Content-Type", contentType, "Content-Length", String(body.length));
   if (fileName !== null) headers.push("Lobster-File-Name", fileName);
   if (hasToken) headers.push("Authorization", secret());
+  headers.push(...more);
   return headers;
 }
 
@@ -169,7 +173,8 @@ export function write(changes, { reason }, operation = "write") {
   const body = changesOf(operation, changes);
   if (reason !== undefined) body.reason = copyOf(operation, reason, 1);
   const data = writeCopy(operation, body);
-  return request(operation, "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
+  const more = { body: data, takesKey: true, ...ONCE };
+  return request(operation, "POST", "/v1/write", decode.decodeWrite, more);
 }
 
 export function dryRun(changes) {
@@ -266,6 +271,11 @@ export function downloadFile(collection, id, field) {
 
 export function describe() {
   return request("describe", "GET", "/v1/describe", decode.decodeText);
+}
+
+/** Asks for how many milliseconds the server knows a key. It is a part of a write. */
+export function keyTime(operation) {
+  return request(operation, "GET", "/v1/info", decode.decodeKeyTime);
 }
 
 export function backup() {

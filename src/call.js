@@ -104,6 +104,7 @@ export class Call {
     this.#retries = request.canRetry ? Math.min(most, limits.retries) : 0;
     this.#maxValues = limits.maxValues;
     this.#reuse = limits.reuseConnections;
+    this.timeLimit = time;
     this.#end = performance.now() + time;
     this.#timer = setTimeout(() => this.#controller.abort(new RequestTimeout()), time);
     // The reason of the caller stays out of the error, because it can be any value.
@@ -122,9 +123,25 @@ export class Call {
     this.#outer?.removeEventListener("abort", this.#onAbort);
   }
 
-  answer() {
-    // A new value for each attempt. Thus a late answer to the last one does not fit either.
-    const check = randomBytes(16).toString("hex");
+  left() {
+    return this.#end - performance.now();
+  }
+
+  /** Returns a request that must go out before the next attempt, or `null`. */
+  look() {
+    return null;
+  }
+
+  /** The additional headers of the next attempt, as a list of names and values. */
+  headers() {
+    return [];
+  }
+
+  /** Comes directly before the first byte goes out. An error stops the attempt. */
+  beforeSend() {}
+
+  // A new value for each attempt. Thus a late answer to the last one does not fit either.
+  answer(check = randomBytes(16).toString("hex")) {
     return new Answer(this.request.maxAnswer, this.#maxValues, check);
   }
 
@@ -143,15 +160,20 @@ export class Call {
     const { request } = this;
     if (answer.status === 200) return { value: this.#value };
     const error = refusal(request, answer);
-    if (request.changesData && !saysNotSaved(answer)) throw this.#unknown(error);
+    if (request.changesData && !saysNotSaved(answer)) throw this.unknown(error);
     if (![429, 503].includes(answer.status) || request.isLook) throw error;
     return this.#wait(error, answer.headers.get("retry-after"));
   }
 
+  /** Returns the error as one of this package, with the name of the operation. */
+  known(source) {
+    return inOperation(source, this.request.operation);
+  }
+
   /** Returns `{ wait }` with the time until the next attempt, or throws. */
   failed(source) {
-    const error = inOperation(source, this.request.operation);
-    if (this.request.changesData && this.wasSent) throw this.#unknown(error);
+    const error = this.known(source);
+    if (this.request.changesData && this.wasSent) throw this.unknown(error);
     if (error.code === CHECK_FAILED && !this.needsNew) {
       this.needsNew = true;
       return this.#wait(error);
@@ -166,7 +188,8 @@ export class Call {
     return this.#wait(error);
   }
 
-  #unknown(error) {
+  /** Returns the error for a write that went out without a clear answer. */
+  unknown(error) {
     const { operation } = this.request;
     if (error instanceof RequestAborted) {
       return new RequestAborted(UnknownOutcomeError.defaultCode, { operation });
@@ -185,7 +208,7 @@ export class Call {
     let wait = Math.random() * 100 * 2 ** this.#count;
     // All waiting clients get the same number, so each adds its own part.
     if (/^[0-9]{1,6}$/.test(retryAfter)) wait += Number(retryAfter) * 1000;
-    if (wait > MAX_WAIT || wait >= this.#end - performance.now()) throw error;
+    if (wait > MAX_WAIT || wait >= this.left()) throw error;
     this.#count += 1;
     return { wait };
   }

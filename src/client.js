@@ -7,6 +7,7 @@ import { Call } from "./call.js";
 import { Transport } from "./connection.js";
 import { asDownload, nextPage } from "./decode.js";
 import { Edit } from "./edit.js";
+import { KeyedWrite, Support } from "./keys.js";
 import {
   BusyError,
   ConfigError,
@@ -27,6 +28,7 @@ const OPTIONS = [
   "maxConnections",
   "reuseConnections",
   "maxValues",
+  "writeKeys",
 ];
 
 export class Client {
@@ -35,6 +37,7 @@ export class Client {
   #secret;
   #limits;
   #transport;
+  #support = new Support();
   #busy = 0;
   #waiting = [];
 
@@ -61,6 +64,7 @@ export class Client {
       maxConnections = 10,
       reuseConnections = true,
       maxValues = 2_000_000,
+      writeKeys = false,
     } = found.values;
     this.#secret = found.secret;
     this.#endpoint = found.endpoint;
@@ -73,6 +77,7 @@ export class Client {
       maxConnections: settings.checkCount(maxConnections, "maxConnections", 1, 256),
       reuseConnections: settings.checkFlag(reuseConnections, "reuseConnections"),
       maxValues: settings.checkCount(maxValues, "maxValues", 1000, 20_000_000),
+      writeKeys: settings.checkFlag(writeKeys, "writeKeys"),
     };
     this.#transport = new Transport(this.#endpoint, secureContext, this.#limits);
     Object.freeze(this);
@@ -90,7 +95,7 @@ export class Client {
 
   async edit(collection, id, fields, change, options = {}) {
     const more = settings.checkNames(options, ["reason", "timeout", "signal"], "edit");
-    const edit = new Edit({ collection, id, fields, change }, more, this.#limits.timeout);
+    const edit = new Edit({ collection, id, fields, change }, more, this.#limits);
     for (;;) {
       // An error of the function ends it here, also when it is of the kind below.
       const request = edit.write(await this.#run(edit.read(), edit.limits));
@@ -221,9 +226,13 @@ export class Client {
   }
 
   async #run(request, options) {
-    const call = new Call(request, options, this.#limits);
+    const hasKey = this.#limits.writeKeys && request.takesKey;
+    const Kind = hasKey ? KeyedWrite : Call;
+    const call = new Kind(request, options, this.#limits, this.#support);
     try {
       for (;;) {
+        const question = call.look();
+        if (question) await this.#ask(call, question);
         const { value, wait } = await this.#attempt(call);
         if (wait === undefined) return value;
         try {
@@ -235,6 +244,18 @@ export class Client {
     } finally {
       call.stop();
     }
+  }
+
+  /** Asks the server about keys. It ends with the write. */
+  async #ask(call, question) {
+    let time;
+    try {
+      time = await this.#run(question, { signal: call.signal });
+    } catch (error) {
+      call.notLooked(error);
+      return;
+    }
+    call.looked(time);
   }
 
   async #attempt(call) {
@@ -276,9 +297,11 @@ export class Client {
     const { method, path, body } = request;
     const { authority } = this.#endpoint;
     // A function, because the variables of the transport must not have the token.
-    const headers = () => requests.headersOf(request, authority, this.#secret, answer.check);
+    const headers = () =>
+      requests.headersOf(request, authority, this.#secret, answer.check, call.headers());
     return this.#transport.exchange(signal, { method, path, headers, body }, answer, {
       sending: () => {
+        call.beforeSend();
         call.wasSent = true;
       },
       accept: (complete) => call.accept(complete),
