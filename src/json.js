@@ -4,50 +4,99 @@ import { ConfigError, ProtocolError } from "./errors.js";
 
 export const MAX_DEPTH = 128;
 export const MAX_REQUEST = 4 << 20;
+// A place in an answer that is not longer than this says if a value has the type json.
+const PLACE = 4;
 const [QUOTE, ESCAPE, COMMA, OPEN_LIST, CLOSE_LIST, OPEN_OBJECT, CLOSE_OBJECT] =
   Buffer.from('"\\,[]{}');
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** Returns the name with its quotes at this place, or `null` when it is not valid. */
+function nameOf(data, start, end, hasEscape) {
+  const text = data.toString("utf8", start, end);
+  if (!hasEscape) return text.slice(1, -1);
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Looks at JSON before `JSON.parse` does, and returns the code of an error or `null`. The depth has
  * a limit, and very small values need far more memory than their text, so their number has one too.
  * Each list and object counts as four values.
+ *
+ * `JSON.parse` keeps the last of two equal names without a word. So this function adds the place of
+ * each object with a repeated name to `repeats`: the names and positions that lead to the object,
+ * but only the first four.
  */
-export function problemOf(data, maxValues) {
+export function problemOf(data, maxValues, repeats = []) {
   const open = new Uint8Array(MAX_DEPTH);
+  // For each level: the names so far, or `null` for a list, and the name or position of now.
+  const names = Array(MAX_DEPTH).fill(null);
+  const now = Array(MAX_DEPTH).fill(0);
   const maxContainers = Math.max(Math.floor(maxValues / 4), 1);
   let depth = 0;
   let commas = 0;
   let containers = 0;
   let isText = false;
+  let isName = false;
+  let hasEscape = false;
+  let start = 0;
   for (let at = 0; at < data.length; at += 1) {
     const byte = data[at];
     if (isText) {
-      if (byte === ESCAPE) at += 1;
-      else if (byte === QUOTE) isText = false;
+      if (byte === ESCAPE) {
+        at += 1;
+        hasEscape = true;
+      } else if (byte === QUOTE) {
+        isText = false;
+        if (isName) {
+          isName = false;
+          const name = nameOf(data, start, at + 1, hasEscape);
+          if (name === null) return "invalid_answer";
+          now[depth - 1] = name;
+          if (names[depth - 1].has(name)) repeats.push(now.slice(0, Math.min(depth - 1, PLACE)));
+          else names[depth - 1].add(name);
+        }
+      }
     } else if (byte === QUOTE) {
       isText = true;
+      hasEscape = false;
+      start = at;
     } else if (byte === COMMA) {
       commas += 1;
       if (commas >= maxValues) return "too_many_values";
+      if (depth === 0) return "invalid_answer";
+      isName = names[depth - 1] !== null;
+      if (!isName) now[depth - 1] += 1;
     } else if (byte === OPEN_LIST || byte === OPEN_OBJECT) {
       if (depth === MAX_DEPTH) return "invalid_answer";
       containers += 1;
       if (containers > maxContainers) return "too_many_values";
-      open[depth] = byte === OPEN_LIST ? CLOSE_LIST : CLOSE_OBJECT;
+      isName = byte === OPEN_OBJECT;
+      open[depth] = isName ? CLOSE_OBJECT : CLOSE_LIST;
+      names[depth] = isName ? new Set() : null;
+      now[depth] = 0;
       depth += 1;
     } else if (byte === CLOSE_LIST || byte === CLOSE_OBJECT) {
       if (depth === 0) return "invalid_answer";
       depth -= 1;
+      isName = false;
+      names[depth] = null;
       if (open[depth] !== byte) return "invalid_answer";
     }
   }
   return depth === 0 && !isText ? null : "invalid_answer";
 }
 
-/** Reads JSON. Whole numbers and amounts are texts in an answer, so no digit is lost here. */
-export function readJson(data, maxValues) {
-  const problem = problemOf(data, maxValues);
+/**
+ * Reads JSON. Whole numbers and amounts are texts in an answer, so no digit is lost here. A name
+ * can be in an object only once, except where `isFree(value, place)` is true.
+ */
+export function readJson(data, maxValues, isFree = () => false) {
+  const repeats = [];
+  const problem = problemOf(data, maxValues, repeats);
   if (problem === "too_many_values") {
     throw new ProtocolError(problem, {
       detail:
@@ -55,12 +104,19 @@ export function readJson(data, maxValues) {
         "columns, or give the client a larger maxValues",
     });
   }
+  let value;
   try {
-    if (problem === null) return JSON.parse(utf8.decode(data));
+    if (problem === null) value = JSON.parse(utf8.decode(data));
   } catch {
     // The error of the parser shows a part of the text, so it goes away here.
   }
-  throw new ProtocolError(null, { detail: "the answer is not valid JSON" });
+  if (value === undefined) {
+    throw new ProtocolError(null, { detail: "the answer is not valid JSON" });
+  }
+  if (!repeats.every((place) => isFree(value, place))) {
+    throw new ProtocolError("repeated_name", { detail: "an object has the same name two times" });
+  }
+  return value;
 }
 
 /**

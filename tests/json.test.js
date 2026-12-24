@@ -49,7 +49,7 @@ test("the counts agree with a full parse, also for broken JSON", () => {
     // A cut or changed text gives an error of this package, or the value of the parser.
     const broken = Buffer.from(data.subarray(0, next(data.length + 1)));
     if (broken.length && next(2)) broken[next(broken.length)] = pick([...Buffer.from('"\\[]{},:')]);
-    const mine = outcome(() => readJson(broken, MAX_VALUES));
+    const mine = outcome(() => readJson(broken, MAX_VALUES, () => true));
     const other = outcome(() => JSON.parse(strict.decode(broken)));
     assert.equal(mine, other, broken.toString("latin1"));
   }

@@ -8,6 +8,7 @@ import { plainValue, readJson } from "./json.js";
 const MAX_INT = (1n << 63n) - 1n;
 const INT = /^-?[0-9]{1,19}$/;
 const DECIMAL = /^-?[0-9]{1,40}(?:\.[0-9]{1,40})?$/;
+const STATES = ["before", "after", "record"];
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 function invalid(detail, operation = null) {
@@ -31,9 +32,11 @@ const isFlag = (value) => typeof value === "boolean";
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-function readObject(answer) {
+/** Reads the object of an answer. `isFree` finds the values of the user, see `readJson`. */
+function readObject(answer, isFree) {
   const kind = (answer.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const value = kind === "application/json" ? readJson(answer.body, answer.maxValues) : null;
+  const isJson = kind === "application/json";
+  const value = isJson ? readJson(answer.body, answer.maxValues, isFree) : null;
   if (!isObject(value)) throw invalid("the answer is not a JSON object");
   return value;
 }
@@ -43,6 +46,25 @@ function field(source, name, isValid, fallback) {
   const value = Object.hasOwn(source, name) ? source[name] : fallback;
   if (!isValid(value)) throw invalid(`the answer has no valid '${name}'`);
   return value;
+}
+
+const own = (source, name) =>
+  source !== null && typeof source === "object" && Object.hasOwn(source, name)
+    ? source[name]
+    : undefined;
+
+// A value of the type json is as the user wrote it, so a name can be there two times. The two
+// functions get a place in an answer, and tell if it is in such a value.
+
+function isJsonInRow(body, [list, , column]) {
+  return list === "rows" && column !== undefined && own(own(body, "types"), column) === "json";
+}
+
+function isJsonInRecord(body, [list, at, state, name], collection) {
+  if (!["defaults", "records", "states", "changes"].includes(list)) return false;
+  if (!STATES.includes(state) || name === undefined) return false;
+  const from = own(own(own(body, list), at), "collection") ?? collection;
+  return isText(from) && own(own(own(body, "types"), from), name) === "json";
 }
 
 /** Reads a field that can be missing. */
@@ -122,7 +144,7 @@ export class Result {
 }
 
 export function decodeResult(answer) {
-  const body = readObject(answer);
+  const body = readObject(answer, isJsonInRow);
   const columns = listOf(body, "columns", isText);
   const types = listOf(body, "types", isText);
   const rows = listOf(body, "rows", Array.isArray);
@@ -162,7 +184,7 @@ function typed(entries, types, collection) {
     if (![undefined, null].includes(entry.id)) entry.id = toInt(entry.id);
     const name = entry.collection ?? collection;
     const fields = (isText(name) && types[name]) || {};
-    for (const state of ["before", "after", "record"]) {
+    for (const state of STATES) {
       const values = entry[state];
       // It is also null or "purged".
       if (!isObject(values)) continue;
@@ -178,7 +200,7 @@ function typed(entries, types, collection) {
 const triggersOf = (body) => listOf(body, "triggers", isObject, []).map(plainValue);
 
 export function decodeWrite(answer) {
-  const body = readObject(answer);
+  const body = readObject(answer, isJsonInRecord);
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
   const written = {
@@ -193,7 +215,7 @@ export function decodeWrite(answer) {
 }
 
 export function decodeDryRun(answer) {
-  const body = readObject(answer);
+  const body = readObject(answer, isJsonInRecord);
   field(body, "dry_run", (value) => value === true);
   field(body, "committed", (value) => value === false);
   const types = typesOf(body);
@@ -207,7 +229,7 @@ export function decodeDryRun(answer) {
 }
 
 export function decodeHistory(answer, collection) {
-  const body = readObject(answer);
+  const body = readObject(answer, (all, place) => isJsonInRecord(all, place, collection));
   const name = Object.hasOwn(body, "states") ? "states" : "changes";
   const types = typesOf(body);
   const entries = typed(listOf(body, name, isObject), types, collection);
@@ -261,7 +283,10 @@ export function decodeBackup(answer) {
   });
 }
 
-/** Returns the code and the message, or two times `null` when another program answered. */
+/**
+ * Returns the code and the message, or two times `null` when another program answered. An answer
+ * with a repeated name can say two things, so it is an error.
+ */
 export function readServerError(answer) {
   try {
     const error = field(readObject(answer), "error", isObject);
@@ -282,8 +307,8 @@ export function readServerError(answer) {
       ),
     };
   } catch (error) {
-    if (error instanceof LobsterError) return { code: null, message: null };
-    throw error;
+    if (!(error instanceof LobsterError) || error.code === "repeated_name") throw error;
+    return { code: null, message: null };
   }
 }
 
