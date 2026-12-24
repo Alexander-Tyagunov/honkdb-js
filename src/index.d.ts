@@ -91,6 +91,8 @@ export interface UpdateChange {
   readonly op: "update";
   readonly collection: string;
   readonly id: Int | string;
+  /** Values that you read before. With another value now, the server saves nothing. */
+  readonly expected?: InputRecord;
   readonly record: InputRecord;
 }
 
@@ -98,6 +100,8 @@ export interface DeleteChange {
   readonly op: "delete";
   readonly collection: string;
   readonly id: Int | string;
+  /** Values that you read before. With another value now, the server saves nothing. */
+  readonly expected?: InputRecord;
 }
 
 /** Takes back an earlier change. */
@@ -346,6 +350,23 @@ export class Client {
    * {@link UnknownOutcomeError}, look if it is saved before you send it again.
    */
   write(changes: readonly Change[], options?: WriteOptions): Promise<WriteResult>;
+  /**
+   * Changes one record, and never replaces the change of another program without a word. The client
+   * reads `fields`, gives them to `change` and saves what it returns. When another program changed
+   * one of the fields since the read, the client reads them again and runs `change` again, at most
+   * 5 times in total. Then you get a {@link RecordChangedError}.
+   *
+   * **`change` can run up to 5 times. So it must not send a mail, charge money or do anything else
+   * outside of the database**, and it must not be async. When it returns no fields or `null`,
+   * nothing is saved, and the result is `null`.
+   */
+  edit<Row extends object = Record<string, Value>>(
+    collection: string,
+    id: Int,
+    fields: readonly Extract<keyof Row, string>[],
+    change: (record: Row) => { readonly [Name in keyof Row]?: InputValue } | null | undefined,
+    options?: WriteOptions,
+  ): Promise<WriteResult | null>;
   /** Checks the changes and shows each record before and after, but saves nothing. */
   dryRun(changes: readonly Change[], options?: CallOptions): Promise<DryRunResult>;
   /** Returns the collections, fields, links and rules as text. */
@@ -421,7 +442,7 @@ export class LobsterError extends Error {
   serverMessage(): ServerMessage | null;
 }
 
-/** The settings of the client or an argument are not valid. Nothing was sent. */
+/** The settings of the client or an argument are not valid. Nothing was changed. */
 export class ConfigError extends LobsterError {
   readonly name: "ConfigError";
 }
@@ -447,6 +468,13 @@ export class AuthError extends LobsterError {
 /** The server refused the request. Nothing was saved. */
 export class RequestError extends LobsterError {
   readonly name: "RequestError";
+}
+/**
+ * Another program changed the record after the read, so the server saved nothing. Read the record
+ * again before you decide what to write.
+ */
+export class RecordChangedError extends LobsterError {
+  readonly name: "RecordChangedError";
 }
 /** The server is busy, or the token sent too many requests. Nothing was saved. */
 export class BusyError extends LobsterError {

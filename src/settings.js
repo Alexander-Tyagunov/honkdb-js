@@ -80,9 +80,10 @@ export function readAccess(url, token, options = {}, names = []) {
   if (secret instanceof ConfigError) return { error: secret };
   const endpoint = readUrl(url);
   if (endpoint instanceof ConfigError) return { error: endpoint };
-  const detail = problemOfNames(options, names);
+  const values = options !== null && typeof options === "object" ? { ...options } : options;
+  const detail = problemOfNames(values, names);
   if (detail) return { error: new ConfigError(null, { detail }) };
-  return { error: null, secret, endpoint, values: { ...options } };
+  return { error: null, secret, endpoint, values };
 }
 
 /** Reads the authorities from a PEM file. */
@@ -150,11 +151,15 @@ function problemOfNames(options, names) {
   return areKnown ? null : `the options are: ${names.join(", ")}`;
 }
 
-/** Refuses names that do not exist, so that a wrong name of an option is not silent. */
+/**
+ * Refuses names that do not exist, so that a wrong name of an option is not silent. Returns a copy,
+ * because a getter could give another value after the check. An option can also be inherited, such
+ * as the signal of an AbortController.
+ */
 export function checkNames(options, names, operation = null) {
   const detail = problemOfNames(options, names);
   if (detail) throw new ConfigError(null, { operation, detail });
-  return options;
+  return Object.fromEntries(names.map((name) => [name, options[name]]));
 }
 
 /** A page in a browser gives its token to each person and script that opens it. */

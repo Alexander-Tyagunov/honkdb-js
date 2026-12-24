@@ -6,7 +6,14 @@ import { inspect } from "node:util";
 import { Call } from "./call.js";
 import { Transport } from "./connection.js";
 import { asDownload, nextPage } from "./decode.js";
-import { BusyError, ConfigError, ConnectionFailed, RequestTimeout } from "./errors.js";
+import { Edit } from "./edit.js";
+import {
+  BusyError,
+  ConfigError,
+  ConnectionFailed,
+  RecordChangedError,
+  RequestTimeout,
+} from "./errors.js";
 import * as requests from "./requests.js";
 import * as settings from "./settings.js";
 import { sleep, waitFor } from "./wait.js";
@@ -81,6 +88,24 @@ export class Client {
     return this.#start("write", options, ["reason"], (more) => requests.write(changes, more));
   }
 
+  async edit(collection, id, fields, change, options = {}) {
+    const more = settings.checkNames(options, ["reason", "timeout", "signal"], "edit");
+    const edit = new Edit({ collection, id, fields, change }, more, this.#limits.timeout);
+    for (;;) {
+      // An error of the function ends it here, also when it is of the kind below.
+      const request = edit.write(await this.#run(edit.read(), edit.limits));
+      if (!request) return null;
+      let changed = null;
+      try {
+        return await this.#run(request, edit.limits);
+      } catch (error) {
+        if (!(error instanceof RecordChangedError)) throw error;
+        changed = error;
+      }
+      await edit.wait(changed);
+    }
+  }
+
   dryRun(changes, options) {
     return this.#start("dryRun", options, [], () => requests.dryRun(changes));
   }
@@ -116,12 +141,14 @@ export class Client {
     );
   }
 
-  async downloadFile(collection, id, field, options) {
+  async downloadFile(collection, id, field, options = {}) {
+    const names = ["to", "timeout", "signal"];
+    const { to, ...more } = settings.checkNames(options, names, "downloadFile");
     const make = () => requests.downloadFile(collection, id, field);
-    if (options?.to === undefined) {
-      return asDownload(await this.#start("downloadFile", options, ["to"], make));
+    if (to === undefined) return asDownload(await this.#start("downloadFile", more, [], make));
+    if (typeof to !== "string") {
+      throw new ConfigError(null, { operation: "downloadFile", detail: "to must be a text" });
     }
-    const { to } = options;
     let file = null;
     try {
       // An existing file or link is an error. Only this user can read the new one.
@@ -132,7 +159,7 @@ export class Client {
     }
     let isDone = false;
     try {
-      const download = await this.#start("downloadFile", options, ["to"], make);
+      const download = await this.#start("downloadFile", more, [], make);
       try {
         await file.writeFile(download.content);
       } catch {
@@ -190,7 +217,11 @@ export class Client {
   async #start(operation, options = {}, names, make) {
     const all = [...names, "timeout", "signal"];
     const { timeout, signal, ...more } = settings.checkNames(options, all, operation);
-    const call = new Call(make(more), { timeout, signal }, this.#limits);
+    return this.#run(make(more), { timeout, signal });
+  }
+
+  async #run(request, options) {
+    const call = new Call(request, options, this.#limits);
     try {
       for (;;) {
         const { value, wait } = await this.#attempt(call);

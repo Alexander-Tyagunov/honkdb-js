@@ -2,7 +2,7 @@
 
 import * as decode from "./decode.js";
 import { ConfigError } from "./errors.js";
-import { writeJson } from "./json.js";
+import { copyOf, writeCopy, writeJson } from "./json.js";
 
 const MAX_FILE = 25 << 20;
 // The server stops at 16 MiB. The rest is for the end of the answer.
@@ -12,7 +12,7 @@ const ID = /^(?:0|[1-9][0-9]{0,18})$/;
 const NAME = /^[\p{L}\p{N}_]{1,255}$/u;
 const MEDIA_TYPE =
   /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:; ?charset=[A-Za-z0-9-]{1,40})?$/;
-const PARAM_TYPE =
+export const PARAM_TYPE =
   /^(?:string|int|float|decimal|bool|date|timestamp|appointment|choice|money [A-Z]{3}|link .+)$/;
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 
@@ -91,9 +91,9 @@ function paramOf(value) {
     return typeof inner === "string" ? { type, value: inner } : undefined;
   }
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime())
+    return Number.isNaN(Date.prototype.getTime.call(value))
       ? undefined
-      : { type: "timestamp", value: value.toISOString() };
+      : { type: "timestamp", value: Date.prototype.toISOString.call(value) };
   }
   if (typeof value === "number" && !Number.isSafeInteger(value)) {
     // A whole number above 2^53 has perhaps lost digits, so it must be a bigint.
@@ -146,37 +146,34 @@ function isId(value) {
 }
 
 function hasWrongId(change) {
-  try {
-    // The server says what is wrong with an operation that is not known here.
-    const id = (change?.op === "insert" ? change.record : change)?.id;
-    return id !== undefined && id !== null && !isId(id);
-  } catch {
-    // An error of a getter could show a value. `writeJson` refuses this change.
-    return false;
-  }
+  // The server says what is wrong with an operation that is not known here.
+  const id = (change?.op === "insert" ? change.record : change)?.id;
+  // In the copy, a bigint is already its text.
+  return id !== undefined && id !== null && !isId(JSON.isRawJSON(id) ? id.rawJSON : id);
 }
 
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
-  if (changes.some(hasWrongId)) {
+  const copy = copyOf(operation, changes, 1);
+  if (copy.some(hasWrongId)) {
     refuse(
       operation,
       "an id must be a whole number from 0 to 2^63-1, with all digits, as a number, a bigint or " +
         "a text without a sign and without zeros before it",
     );
   }
-  return { changes };
+  return { changes: copy };
 }
 
-export function write(changes, { reason }) {
-  const body = changesOf("write", changes);
-  if (reason !== undefined) body.reason = reason;
-  const data = writeJson("write", body);
-  return request("write", "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
+export function write(changes, { reason }, operation = "write") {
+  const body = changesOf(operation, changes);
+  if (reason !== undefined) body.reason = copyOf(operation, reason, 1);
+  const data = writeCopy(operation, body);
+  return request(operation, "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
 }
 
 export function dryRun(changes) {
-  const body = writeJson("dryRun", { ...changesOf("dryRun", changes), dry_run: true });
+  const body = writeCopy("dryRun", { ...changesOf("dryRun", changes), dry_run: true });
   // It saves nothing, but it goes to the address for writes. Only a read is sent again.
   return request("dryRun", "POST", "/v1/write", decode.decodeDryRun, { body, canRetry: false });
 }
@@ -283,7 +280,7 @@ export function isUp(operation) {
   return request(operation, "GET", path, () => true, { hasToken: false, isLook: true });
 }
 
-function whole(operation, value, name, least = 1n) {
+export function whole(operation, value, name, least = 1n) {
   const isWhole = typeof value === "bigint" || Number.isSafeInteger(value);
   if (!isWhole || value < least || value > MAX_ID) {
     refuse(operation, `${name} must be a whole number from ${least} to 2^63-1, with all digits`);

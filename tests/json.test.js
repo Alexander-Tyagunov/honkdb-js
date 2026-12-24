@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ProtocolError } from "../src/index.js";
-import { MAX_DEPTH, problemOf, readJson } from "../src/json.js";
+import { MAX_DEPTH, problemOf, readJson, readSources, writeJson } from "../src/json.js";
 import { chanceOf } from "./support.js";
 
 const MAX_VALUES = 2_000_000;
@@ -79,4 +79,10 @@ test("the number of values has a limit", () => {
   // Commas and brackets in a text are not values.
   const text = ', [ { \\ " '.repeat(MAX_VALUES / 2);
   assert.deepEqual(readJson(Buffer.from(JSON.stringify([text, "\\"])), MAX_VALUES), [text, "\\"]);
+});
+
+test("a value goes back as the same text", () => {
+  const texts = ["1.50E+0", "-0.0", String.raw`"\u0041\/"`, "true", "null", "1e400"];
+  const read = readSources(Buffer.from(`{"rows":[[${texts.join(" , ")}]]}`));
+  assert.equal(writeJson("edit", read).toString(), `{"rows":[[${texts.join()}]]}`);
 });

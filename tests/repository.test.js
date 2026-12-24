@@ -64,6 +64,15 @@ test("no secret and no private place", () => {
   }
 });
 
+test("no test looks in a request for a text that a random check value can have", () => {
+  const LOOK = /request\w*(?:\.at\(-1\))?\.(?:includes|indexOf)\((["'`])[0-9a-f]{1,32}\1/;
+  assert.match("request.includes(" + '"bad")', LOOK);
+  for (const name of readdirSync(join(PACKAGE, "tests"))) {
+    if (!name.endsWith(".js")) continue;
+    assert.doesNotMatch(readFileSync(join(PACKAGE, "tests", name), "utf8"), LOOK, name);
+  }
+});
+
 test("the form of the files", () => {
   for (const path of files) {
     if (path.startsWith(CONTRACT) || basename(path) === "LICENSE") continue;

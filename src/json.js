@@ -120,6 +120,15 @@ export function readJson(data, maxValues, isFree = () => false) {
 }
 
 /**
+ * Reads JSON that `readJson` accepted, and keeps the text of each value that is not a list or an
+ * object. `writeJson` writes such a value again without a change.
+ */
+export function readSources(data) {
+  const keep = (_, value, { source }) => (source === undefined ? value : JSON.rawJSON(source));
+  return JSON.parse(utf8.decode(data), keep);
+}
+
+/**
  * Copies a value of `JSON.parse`. The objects of the copy have no prototype, so a name from the
  * data such as `constructor` never meets a function of JavaScript.
  */
@@ -146,11 +155,12 @@ function forJson(value, depth) {
     case "bigint":
       return JSON.rawJSON(String(value));
     case "object": {
-      if (value === null) return value;
+      // The text of a value of an answer. JavaScript makes it only from valid JSON.
+      if (value === null || JSON.isRawJSON(value)) return value;
       if (depth > MAX_DEPTH) break;
       if (Array.isArray(value)) return Array.from(value, (part) => forJson(part, depth + 1));
       // An invalid date throws here.
-      if (value instanceof Date) return value.toISOString();
+      if (value instanceof Date) return Date.prototype.toISOString.call(value);
       const parent = Object.getPrototypeOf(value);
       // Other objects, such as a Map, would become `{}`.
       if (parent !== null && Object.getPrototypeOf(parent) !== null) break;
@@ -165,15 +175,18 @@ function forJson(value, depth) {
   throw new TypeError();
 }
 
-/** Writes the body of a request. */
-export function writeJson(operation, body) {
-  let data = null;
+/**
+ * Copies a value of the caller, and reads each part of it one time. A getter could give another
+ * value the second time, so the checks and the request must both use this copy.
+ */
+export function copyOf(operation, value, depth = 0) {
+  let copy;
   try {
-    data = Buffer.from(JSON.stringify(forJson(body, 0)), "utf8");
+    copy = forJson(value, depth);
   } catch {
     // An error of a getter could show a value, so it goes away here.
   }
-  if (!data) {
+  if (copy === undefined) {
     throw new ConfigError(null, {
       operation,
       detail:
@@ -181,6 +194,17 @@ export function writeJson(operation, body) {
         "lists and plain objects, but not undefined",
     });
   }
+  return copy;
+}
+
+/** Writes the body of a request. */
+export function writeJson(operation, body) {
+  return writeCopy(operation, copyOf(operation, body));
+}
+
+/** Writes a body that has only values of `copyOf`. */
+export function writeCopy(operation, copy) {
+  const data = Buffer.from(JSON.stringify(copy), "utf8");
   if (data.length > MAX_REQUEST) {
     throw new ConfigError("too_large", { operation, detail: "a request can have 4 MiB" });
   }

@@ -41,6 +41,40 @@ Blue Pot 137.99
 White Desk 136.99
 ```
 
+**Never set the variable `NODE_DEBUG` where real tokens are in use.** Node.js can then write the headers of requests,
+and so a token, to the output of the program.
+
+## Change a record
+
+`edit` reads the fields that you name, gives them to your function and saves what it returns. When another program
+changed one of these fields in the meantime, the client reads them again and runs the function again, so no change gets
+lost. This needs a token with the role `write`. **This example changes item 2.** Try it with the demo shop.
+
+```js
+import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  await db.edit("items", 2, ["quantity"], ({ quantity }) => ({ quantity: quantity + 1 }));
+  console.log("item 2 has one more");
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  const isUnknown = error instanceof UnknownOutcomeError;
+  const text = isUnknown ? "Saved or not: look before you do it again" : "Not saved";
+  console.error(`${text}: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+item 2 has one more
+```
+
+**The function can run up to 5 times.** So it must not send a mail, charge money or do anything else outside the
+database. The [guide](docs/guide.md#change-a-record) has the rules.
+
 ## Write
 
 All changes of one call are saved, or none. This needs a token with the role `write`. **This example changes product 1

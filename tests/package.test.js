@@ -13,6 +13,7 @@ const FILES = [
   "client.js",
   "connection.js",
   "decode.js",
+  "edit.js",
   "errors.js",
   "index.d.ts",
   "index.js",

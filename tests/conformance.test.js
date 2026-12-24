@@ -19,8 +19,8 @@ const MEMBERS = "name method path token json parts headers raw times answer".spl
 const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split(" ");
 // The client has no operation for these. A new address must be here or in `actionOf`.
 const OTHER_PATHS = "/v1/info /v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
-// All cases of these files are for such an address.
-const OTHER_FILES = ["export", "hidden_schema", "load", "schema"];
+// The cases of these files need requests that the client cannot send, such as a load.
+const OTHER_FILES = ["export", "hidden_schema", "labels", "load", "repeat", "schema"];
 // What the client fills in when the server leaves it out.
 const EMPTY = { types: {}, defaults: [], triggers: [], defaults_complete: true };
 
@@ -59,6 +59,11 @@ function param(value) {
   return value;
 }
 
+function numberOf(id) {
+  if (String(BigInt(id)) !== String(id)) throw new Left("an id that the client never writes");
+  return BigInt(id);
+}
+
 /** Returns the call of the client for a case. The call returns the body, written again. */
 function actionOf(source) {
   const path = pathOf(source);
@@ -90,7 +95,7 @@ function actionOf(source) {
   if (path === "/v1/history") {
     only(json, "collection", "id", "change", "before", "limit");
     const more = { ...json };
-    if (more.id !== undefined) more.id = BigInt(more.id);
+    if (more.id !== undefined) more.id = numberOf(more.id);
     return async (client) => ofHistory(await client.history(more));
   }
   throw new Error(`no rule for the address ${path}`);
@@ -108,7 +113,7 @@ function fileAction(source, method, headers) {
   if ([...query.keys()].join() !== "collection,id,field") {
     throw new Left("an address that the client never writes");
   }
-  const place = [query.get("collection"), BigInt(query.get("id")), query.get("field")];
+  const place = [query.get("collection"), numberOf(query.get("id")), query.get("field")];
   const { "Lobster-File-Name": coded, "Content-Type": mediaType, ...others } = headers;
   if (Object.keys(others).length) throw new Left("a header that the client never sends");
   if (method === "GET") {
@@ -233,7 +238,8 @@ function hasPath(body, path) {
   return true;
 }
 
-function kindOf(status) {
+function kindOf({ status, code }) {
+  if (code === "record_changed") return sdk.RecordChangedError;
   if ([401, 403].includes(status)) return sdk.AuthError;
   if ([429, 503].includes(status)) return sdk.BusyError;
   return status < 500 ? sdk.RequestError : sdk.ServerError;
@@ -286,23 +292,33 @@ function prepare(source, clientOf) {
   source.headers = (source.headers ?? []).filter(
     ([name, value]) => name !== "Lobster-Request-Check" || !/^[0-9a-f]{32}$/.test(value),
   );
+  if (source.name.startsWith("floats: ") && source.parts) {
+    // Later cases need this change. The client writes the same number with fewer digits.
+    const texts = source.parts.map((part) =>
+      isObject(part) ? part.repeat.repeat(part.times) : part,
+    );
+    source.json = JSON.parse(texts.join(""));
+    source.headers = [];
+  }
   // First the token, which takes its header out of the case.
   const client = clientOf(source);
   return { client, action: actionOf(source) };
 }
 
-async function send(client, { name, answer }, action) {
+async function send(client, { name, path, answer }, action) {
   try {
     return { status: 200, body: await action(client) };
   } catch (error) {
     if (error instanceof sdk.ConfigError) {
-      // The client saw the problem before the server, which must refuse it too.
-      assert.ok([400, 413].includes(answer.status), name);
+      // The client saw the problem before the server, which must refuse it too. For the server, 0
+      // is the id of a missing record.
+      const refusals = path.includes("id=0&") ? [400, 404, 413] : [400, 413];
+      assert.ok(refusals.includes(answer.status), name);
       return { status: answer.status, body: null };
     }
     if (!(error instanceof sdk.LobsterError)) throw error;
     assert.notEqual(error.status, null, `${name}: ${error}`);
-    assert.equal(error.constructor, kindOf(error.status), name);
+    assert.equal(error.constructor, kindOf(error), name);
     return { status: error.status, body: ofError(error) };
   }
 }
