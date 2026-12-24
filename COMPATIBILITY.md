@@ -5,9 +5,9 @@ The client is for version 1 of the HTTP API of LobsterDB. The tests use a server
 
 | Version | All tests with this code |
 | --- | --- |
-| Node.js 22.24.0 | not run yet |
-| Node.js 24.24.0 | not run yet |
-| Node.js 26.15.1 | not run yet |
+| Node.js 22.24.0 | pass, one waits for a newer server |
+| Node.js 24.24.0 | pass, one waits for a newer server |
+| Node.js 26.15.1 | pass, one waits for a newer server |
 
 ## Not tested
 
