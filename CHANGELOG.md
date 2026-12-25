@@ -10,3 +10,4 @@
   with the same key, and the server saves it one time. `replayed` in the result tells that the answer came again.
 - Before each request, the client looks at two clocks of its computer. When one of them says that the time of the call
   is over, for example after the computer slept, it sends nothing and gives a `RequestTimeout`.
+- An error from the program's own signal object no longer replaces the result of a write or stops a call from ending.
