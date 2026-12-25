@@ -57,6 +57,44 @@ test("the counts agree with a full parse, also for broken JSON", () => {
   }
 });
 
+test("a text ends at the right quote", () => {
+  const good = ['""', String.raw`"\\"`, String.raw`"\""`, String.raw`"\\\""`, '"[{,:"', '"é😀"'];
+  for (const one of good) {
+    for (const text of [one, `[${one},[]]`, `{${one}:1}`, `{"n":${one},"m":${one}}`]) {
+      const data = Buffer.from(text);
+      assert.equal(problemOf(data, MAX_VALUES), null, text);
+      // Without its last bytes, the text or a list has no end.
+      for (let size = 1; size < data.length; size += 1) {
+        assert.equal(problemOf(data.subarray(0, size), MAX_VALUES), "form", `${size} of ${text}`);
+      }
+    }
+  }
+  const wrong = ['"', '"\\', '"\\"', '["]', '["a]', '"a"]', '{"a":"}', '{"\\x":1}'];
+  for (const text of wrong) {
+    assert.equal(problemOf(Buffer.from(text), MAX_VALUES), "form", text);
+  }
+});
+
+test("a repeated name is found in any form", () => {
+  const names = ['"a"', String.raw`"\u0061"`, '"b"', String.raw`"\""`, String.raw`"\u0022"`];
+  const place = (text) => {
+    const places = [];
+    assert.equal(problemOf(Buffer.from(text), MAX_VALUES, places), null, text);
+    return places;
+  };
+  for (const [one, other, isSame] of [
+    [names[0], names[0], true],
+    [names[0], names[1], true],
+    [names[3], names[4], true],
+    [names[0], names[2], false],
+    ['"é"', String.raw`"\u00e9"`, true],
+  ]) {
+    assert.deepEqual(place(`[1,{"k":{${one}:"a",${other}:"b"}}]`), isSame ? [[1, "k"]] : []);
+  }
+  // The same text as a value, or in another object, is not a repeated name.
+  assert.deepEqual(place('[{"a":"a"},{"a":["a","a"],"b":"a"}]'), []);
+});
+
 test("the depth has a limit", () => {
   const nested = (depth) => Buffer.from("[".repeat(depth) + "]".repeat(depth));
   assert.equal(problemOf(nested(MAX_DEPTH), MAX_VALUES), null);

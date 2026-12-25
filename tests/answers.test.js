@@ -241,6 +241,44 @@ test("SDK-12: size and time have limits", async (t) => {
   }
 });
 
+test("a whole number of an answer keeps its value and its type", async (t) => {
+  const good = [
+    ["0", 0],
+    ["-0", 0],
+    ["-00", 0],
+    ["007", 7],
+    ["-7", -7],
+    ["999999999999999", 999999999999999],
+    ["-99999999999999", -99999999999999],
+    ["-999999999999999", -999999999999999],
+    ["1000000000000000", 1000000000000000],
+    ["0000000000000001", 1],
+    ["9007199254740991", Number.MAX_SAFE_INTEGER],
+    ["9007199254740992", 9007199254740992n],
+    ["-9007199254740991", Number.MIN_SAFE_INTEGER],
+    ["-9007199254740992", -9007199254740992n],
+    ["9223372036854775807", 2n ** 63n - 1n],
+    ["-9223372036854775808", -(2n ** 63n)],
+  ];
+  const body = result(
+    good.map(([text]) => [text]),
+    ["int"],
+  );
+  const got = await clientFor(t, await falseServer(t, answer(body))).query("things");
+  // This equality tells -0 from 0, and 1 from 1n.
+  assert.deepEqual(
+    got.rows,
+    good.map(([, value]) => [value]),
+  );
+  const signs = ["", "-", "+1", "--1", "1-", " 1", "1 ", "1\n"];
+  const forms = ["1.0", "1e3", "0x1", "1_0", "\u0661"];
+  const large = ["9223372036854775808", "-9223372036854775809", "1".repeat(20)];
+  for (const wrong of [...signs, ...forms, ...large, 1, true]) {
+    const client = clientFor(t, await falseServer(t, answer(result([[wrong]], ["int"]))));
+    await fails(sdk.ProtocolError, () => client.query("things"), "invalid_answer");
+  }
+});
+
 test("SDK-14: JSON makes only plain data", async (t) => {
   const ok = result([["1"]], ["int"]);
   const texts = [

@@ -87,6 +87,8 @@ function listOf(source, name, isValid, fallback) {
 function toInt(value) {
   // LobsterDB sends a text. A JSON number has perhaps lost digits already.
   if (isText(value) && INT.test(value)) {
+    // A number keeps all digits of such a short text. The 0 makes 0 from -0.
+    if (value.length < 16) return Number(value) + 0;
     const number = BigInt(value);
     if (-MAX_INT - 1n <= number && number <= MAX_INT) {
       return Number.isSafeInteger(Number(number)) ? Number(number) : number;
