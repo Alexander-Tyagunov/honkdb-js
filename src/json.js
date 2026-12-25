@@ -42,31 +42,30 @@ export function problemOf(data, maxValues, repeats = []) {
   let depth = 0;
   let commas = 0;
   let containers = 0;
-  let isText = false;
   let isName = false;
-  let hasEscape = false;
-  let start = 0;
   for (let at = 0; at < data.length; at += 1) {
     const byte = data[at];
-    if (isText) {
-      if (byte === ESCAPE) {
-        at += 1;
-        hasEscape = true;
-      } else if (byte === QUOTE) {
-        isText = false;
-        if (isName) {
-          isName = false;
-          const name = nameOf(data, start, at + 1, hasEscape);
-          if (name === null) return "form";
-          now[depth - 1] = name;
-          if (names[depth - 1].has(name)) repeats.push(now.slice(0, Math.min(depth - 1, PLACE)));
-          else names[depth - 1].add(name);
+    if (byte === QUOTE) {
+      const start = at;
+      let hasEscape = false;
+      at += 1;
+      // Most bytes of an answer are in texts, so this loop does as little as possible.
+      while (at < data.length && data[at] !== QUOTE) {
+        if (data[at] === ESCAPE) {
+          at += 1;
+          hasEscape = true;
         }
+        at += 1;
       }
-    } else if (byte === QUOTE) {
-      isText = true;
-      hasEscape = false;
-      start = at;
+      if (at >= data.length) return "form";
+      if (isName) {
+        isName = false;
+        const name = nameOf(data, start, at + 1, hasEscape);
+        if (name === null) return "form";
+        now[depth - 1] = name;
+        if (names[depth - 1].has(name)) repeats.push(now.slice(0, Math.min(depth - 1, PLACE)));
+        else names[depth - 1].add(name);
+      }
     } else if (byte === COMMA) {
       commas += 1;
       if (commas >= maxValues) return "values";
@@ -90,7 +89,7 @@ export function problemOf(data, maxValues, repeats = []) {
       if (open[depth] !== byte) return "form";
     }
   }
-  return depth === 0 && !isText ? null : "form";
+  return depth === 0 ? null : "form";
 }
 
 /**
