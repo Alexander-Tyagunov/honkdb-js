@@ -134,6 +134,14 @@ export class ProtocolError extends LobsterError {
   static defaultCode = "invalid_answer";
 }
 
+/** The answer is over a limit of the client. The server has `result_too_large` for its own. */
+export function tooLarge(what, limit, advice) {
+  const shown = limit.toLocaleString("en");
+  let detail = `the answer has too many ${what} for this client (limit ${shown})`;
+  if (advice) detail += `. ${advice}`;
+  return new ProtocolError("answer_too_large", { detail });
+}
+
 /**
  * A write was sent, and nobody knows if the server saved it. `reason` is the code of the problem.
  */

@@ -96,6 +96,7 @@ export function kindOf(error: sdk.LobsterError): string {
   if (error instanceof sdk.BusyError) return `busy ${error.code}`;
   if (error instanceof sdk.RequestAborted) return `stopped ${error.code}`;
   if (error instanceof sdk.UnknownOutcomeError) return `open ${error.reason}`;
+  if (error instanceof sdk.ProtocolError && error.code === "answer_too_large") return "less";
   return error.code;
 }
 

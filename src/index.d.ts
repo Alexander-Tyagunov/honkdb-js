@@ -500,13 +500,16 @@ export class BusyError extends LobsterError {
 export class ServerError extends LobsterError {
   readonly name: "ServerError";
 }
-/** The answer is not one of a LobsterDB server, or not one to this request. */
+/**
+ * The answer is not one of a LobsterDB server, or not one to this request. With the code
+ * `answer_too_large`, it is over a limit of the client, and `detail` names the limit.
+ */
 export class ProtocolError extends LobsterError {
   readonly name: "ProtocolError";
 }
 /** A write was sent, and nobody knows if the server saved it. */
 export class UnknownOutcomeError extends LobsterError {
   readonly name: "UnknownOutcomeError";
-  /** The code of the problem. */
+  /** The code of the problem, such as `connection_failed` or `answer_too_large`. */
   get reason(): string | null;
 }

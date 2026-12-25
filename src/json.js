@@ -1,8 +1,9 @@
 // JSON in both directions, without the loss of a digit and without a silent change of a value.
 
-import { ConfigError, ProtocolError } from "./errors.js";
+import { ConfigError, ProtocolError, tooLarge } from "./errors.js";
 
-export const MAX_DEPTH = 128;
+// The most that LobsterDB sends: a JSON value can have 127 levels, and 4 more are around it.
+export const MAX_DEPTH = 131;
 export const MAX_REQUEST = 4 << 20;
 // The depth of a change in a request: the body is 0, and the list of the changes is 1.
 const CHANGE = 2;
@@ -24,9 +25,9 @@ function nameOf(data, start, end, hasEscape) {
 }
 
 /**
- * Looks at JSON before `JSON.parse` does, and returns the code of an error or `null`. The depth has
- * a limit, and very small values need far more memory than their text, so their number has one too.
- * Each list and object counts as four values.
+ * Looks at JSON before `JSON.parse` does, and returns the name of a problem or `null`. The depth
+ * has a limit, and very small values need far more memory than their text, so their number has one
+ * too. Each list and object counts as four values.
  *
  * `JSON.parse` keeps the last of two equal names without a word. So this function adds the place of
  * each object with a repeated name to `repeats`: the names and positions that lead to the object,
@@ -56,7 +57,7 @@ export function problemOf(data, maxValues, repeats = []) {
         if (isName) {
           isName = false;
           const name = nameOf(data, start, at + 1, hasEscape);
-          if (name === null) return "invalid_answer";
+          if (name === null) return "form";
           now[depth - 1] = name;
           if (names[depth - 1].has(name)) repeats.push(now.slice(0, Math.min(depth - 1, PLACE)));
           else names[depth - 1].add(name);
@@ -68,28 +69,28 @@ export function problemOf(data, maxValues, repeats = []) {
       start = at;
     } else if (byte === COMMA) {
       commas += 1;
-      if (commas >= maxValues) return "too_many_values";
-      if (depth === 0) return "invalid_answer";
+      if (commas >= maxValues) return "values";
+      if (depth === 0) return "form";
       isName = names[depth - 1] !== null;
       if (!isName) now[depth - 1] += 1;
     } else if (byte === OPEN_LIST || byte === OPEN_OBJECT) {
-      if (depth === MAX_DEPTH) return "invalid_answer";
+      if (depth === MAX_DEPTH) return "depth";
       containers += 1;
-      if (containers > maxContainers) return "too_many_values";
+      if (containers > maxContainers) return "containers";
       isName = byte === OPEN_OBJECT;
       open[depth] = isName ? CLOSE_OBJECT : CLOSE_LIST;
       names[depth] = isName ? new Set() : null;
       now[depth] = 0;
       depth += 1;
     } else if (byte === CLOSE_LIST || byte === CLOSE_OBJECT) {
-      if (depth === 0) return "invalid_answer";
+      if (depth === 0) return "form";
       depth -= 1;
       isName = false;
       names[depth] = null;
-      if (open[depth] !== byte) return "invalid_answer";
+      if (open[depth] !== byte) return "form";
     }
   }
-  return depth === 0 && !isText ? null : "invalid_answer";
+  return depth === 0 && !isText ? null : "form";
 }
 
 /**
@@ -99,12 +100,17 @@ export function problemOf(data, maxValues, repeats = []) {
 export function readJson(data, maxValues, isFree = () => false) {
   const repeats = [];
   const problem = problemOf(data, maxValues, repeats);
-  if (problem === "too_many_values") {
-    throw new ProtocolError(problem, {
-      detail:
-        `the answer has more than ${maxValues} values. Use a smaller maxRows, select fewer ` +
-        "columns, or give the client a larger maxValues",
-    });
+  if (problem === "values") {
+    const advice = "Ask for fewer rows, fields or entries, or give the client a larger maxValues";
+    throw tooLarge("values", maxValues, advice);
+  }
+  if (problem === "containers") {
+    const advice = "Ask for fewer rows or entries, or give the client a larger maxValues";
+    throw tooLarge("lists and objects", Math.max(Math.floor(maxValues / 4), 1), advice);
+  }
+  if (problem === "depth") {
+    const detail = `the answer has more than ${MAX_DEPTH} levels of lists and objects`;
+    throw new ProtocolError(null, { detail });
   }
   let value;
   try {
