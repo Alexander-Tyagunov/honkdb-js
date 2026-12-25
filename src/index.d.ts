@@ -17,6 +17,7 @@ export type Json =
  * - `decimal` and `money EUR`: a `string` with all digits
  * - `date`, `timestamp`, `appointment`, `choice` and `string`: a `string`
  * - `file`: an object like {@link FileInfo}
+ * - a type that this version does not know: a value of JSON, as for `json`
  */
 export type Value = Json | bigint;
 
@@ -26,6 +27,13 @@ export interface FileInfo {
   readonly name: string;
   readonly type: string;
   readonly size: number;
+  /** The SHA-256 of the bytes. An older server does not send it. Keep it as private as the file. */
+  readonly sha256?: string;
+}
+
+/** Members of an answer that this version does not read. They can be data. */
+export interface OtherMembers {
+  readonly [name: string]: Json;
 }
 
 /** A whole number of 64 bits. It is a `bigint` when a `number` would lose digits. */
@@ -116,6 +124,31 @@ export interface UndoChange {
   readonly change: Int;
 }
 
+/** A field for {@link AddFieldsChange}. The server checks its other members. */
+export interface NewField {
+  readonly name: string;
+  readonly type: string;
+  readonly [name: string]: InputValue;
+}
+
+/** Adds fields to a collection. Use {@link Client.dryRun} first. */
+export interface AddFieldsChange {
+  readonly op: "add_fields";
+  readonly collection: string;
+  /** The client refuses an empty list. */
+  readonly fields: readonly NewField[];
+  /**
+   * The values of the new fields in the records that are there. The client refuses it without a
+   * field. Without it, these records have `null`.
+   */
+  readonly fill?: { readonly [field: string]: Exclude<InputValue, null> };
+  /**
+   * The answer of a person: may the roles of the database that a dry run names use the new fields?
+   * The client never adds this member.
+   */
+  readonly roles_can_use?: boolean;
+}
+
 /** An operation of the server on the schema or the history. The server checks its members. */
 export interface SchemaChange {
   readonly op:
@@ -138,7 +171,13 @@ export interface SchemaChange {
   readonly [name: string]: InputValue;
 }
 
-export type Change = InsertChange | UpdateChange | DeleteChange | UndoChange | SchemaChange;
+export type Change =
+  | InsertChange
+  | UpdateChange
+  | DeleteChange
+  | UndoChange
+  | AddFieldsChange
+  | SchemaChange;
 
 /** The settings of a client. All times are in milliseconds. */
 export interface ClientOptions {
@@ -201,6 +240,9 @@ export interface IterateHistoryOptions extends CallOptions {
   readonly pageSize?: Int | undefined;
 }
 
+/** For `expected` of an upload: the field must have no file. */
+export const NO_FILE: unique symbol;
+
 export interface UploadOptions extends CallOptions {
   /** 1 to 255 bytes, without `/`, `\`, `:` and control characters. */
   readonly name: string;
@@ -208,6 +250,12 @@ export interface UploadOptions extends CallOptions {
   readonly content: Uint8Array;
   /** Without it, the ending of the name decides. */
   readonly mediaType?: string | undefined;
+  /**
+   * The SHA-256 of the file that the field has now, or {@link NO_FILE}. With another file, the
+   * server saves nothing. The client refuses `undefined`. Leave it out for an upload that compares
+   * nothing.
+   */
+  readonly expected?: string | typeof NO_FILE;
 }
 
 export interface DownloadOptions extends CallOptions {
@@ -223,6 +271,8 @@ export interface Stats {
   readonly plan: string | null;
   readonly scanned: number | null;
   readonly elapsedUs: number | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
 }
 
 /** The answer to a query. `Row` is the type of one record. Nothing checks it. */
@@ -232,6 +282,8 @@ export class Result<Row extends object = Record<string, Value>> {
   readonly types: readonly string[];
   readonly rows: Value[][];
   readonly stats: Stats;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
   /** Gives each row as an object without a prototype. Fails when two columns have one name. */
   records(): Row[];
 }
@@ -257,6 +309,36 @@ export interface TriggerRun {
   readonly [name: string]: Json;
 }
 
+/** A field that `add_fields` added. */
+export interface AddedField {
+  readonly collection: string;
+  readonly field: string;
+  /** The number of records that got the value of `fill`. */
+  readonly filled: number;
+  /**
+   * Which roles of the database can see the field: their names, or only if there is one. It is
+   * `null` when the server did not tell it, as after a write. `null` does not mean "no role".
+   */
+  readonly visibleToRoles: readonly string[] | boolean | null;
+  /** Which roles can write the field, in the same way. */
+  readonly writableByRoles: readonly string[] | boolean | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/**
+ * A warning: `collection` has two links to `target` now. A query with `has(collection)` must name
+ * the link, as in `use`.
+ */
+export interface SecondLink {
+  readonly collection: string;
+  readonly field: string;
+  readonly target: string;
+  readonly use: string;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
 /** The answer to a write that is on the disk of the server. */
 export interface WriteResult {
   /**
@@ -280,6 +362,15 @@ export interface WriteResult {
    * its answer, without the values in `defaults` and `triggers`.
    */
   readonly replayed: boolean;
+  /**
+   * The new fields. It is `null` when the server does not tell them, as when it repeats an earlier
+   * answer. `null` does not mean that there is no new field.
+   */
+  readonly addedFields: AddedField[] | null;
+  /** Warnings about new links. It is `null` in the same case. */
+  readonly secondLinks: SecondLink[] | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
 }
 
 /** A record before and after a change. A state is `null` when there is no record. */
@@ -298,6 +389,11 @@ export interface DryRunResult {
   /** The number of changed records that are not in `records`. */
   readonly more: number;
   readonly triggers: TriggerRun[];
+  /** The new fields, or `null` when the server does not tell them. */
+  readonly addedFields: AddedField[] | null;
+  readonly secondLinks: SecondLink[] | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
 }
 
 /** An entry of the history. The request decides which members it has. */
@@ -325,12 +421,19 @@ export interface HistoryPage {
   readonly entries: HistoryEntry[];
   /** The number of entries that did not fit. It is 0 for a page of all changes. */
   readonly more: number;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
 }
 
 export interface Download<Content extends Uint8Array | null = Uint8Array> {
   /** A person chose this name. Do not use it as a path. */
   readonly name: string;
   readonly size: number;
+  /**
+   * The SHA-256 of the content, which the client compared with the bytes. It is `null` when the
+   * server did not send it. Keep it as private as the file.
+   */
+  readonly sha256: string | null;
   /** The bytes, or `null` when they went to the file `to`. */
   readonly content: Content;
 }
@@ -339,6 +442,22 @@ export interface Download<Content extends Uint8Array | null = Uint8Array> {
 export interface BackupResult {
   readonly file: string;
   readonly records: number;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** What the server says about itself. */
+export interface ServerInfo {
+  readonly version: string;
+  /**
+   * The operations that change the fields of a collection, such as `add_fields`. It is empty for a
+   * server without them.
+   */
+  readonly schemaChanges: readonly string[];
+  /** For how many seconds the server knows the key of a write, or `null` without keys. */
+  readonly keySeconds: number | null;
+  /** The other members of the answer, such as `limits`, as the server wrote them. */
+  readonly other: OtherMembers;
 }
 
 /**
@@ -391,14 +510,20 @@ export class Client {
   history(options?: HistoryOptions): Promise<HistoryPage>;
   /** Gives all changes, the newest first, and reads one page at a time. */
   iterateHistory(options?: IterateHistoryOptions): AsyncGenerator<HistoryEntry, void, undefined>;
-  /** Puts a file in a field of a record. Returns the number of the change. */
+  /**
+   * Puts a file in a field of a record. Returns the number of the change. With `expected`, it
+   * replaces only this file, or you get a {@link RecordChangedError}. The client sends it one time.
+   */
   uploadFile(
     collection: string,
     id: Int,
     field: string,
     options: UploadOptions,
   ): Promise<number | null>;
-  /** Reads the file of a record into the new file `to`, which only this user can read. */
+  /**
+   * Reads the file of a record into the new file `to`, which only this user can read. Do not use
+   * the new file before the end: the client compares its hash after the last byte.
+   */
   downloadFile(
     collection: string,
     id: Int,
@@ -412,6 +537,8 @@ export class Client {
     field: string,
     options?: CallOptions & { readonly to?: undefined },
   ): Promise<Download>;
+  /** Returns the version of the server and what it can do. */
+  info(options?: CallOptions): Promise<ServerInfo>;
   /** Makes a backup on the disk of the server. It needs a token with the role `admin`. */
   backup(options?: CallOptions): Promise<BackupResult>;
   /** Returns `true` when the program of the server runs. It sends no token. */
@@ -483,7 +610,14 @@ export class AuthError extends LobsterError {
 }
 /** The server refused the request. Nothing was saved. */
 export class RequestError extends LobsterError {
-  readonly name: "RequestError";
+  readonly name: "RequestError" | "RolesCanUseError";
+}
+/**
+ * A role of the database would see or write a new field, so nothing was saved. A dry run shows
+ * which roles. A person decides if they may use the field.
+ */
+export class RolesCanUseError extends RequestError {
+  readonly name: "RolesCanUseError";
 }
 /**
  * Another program changed the record after the read, so the server saved nothing. Read the record
@@ -510,6 +644,9 @@ export class ProtocolError extends LobsterError {
 /** A write was sent, and nobody knows if the server saved it. */
 export class UnknownOutcomeError extends LobsterError {
   readonly name: "UnknownOutcomeError";
-  /** The code of the problem, such as `connection_failed` or `answer_too_large`. */
+  /**
+   * The code of the problem, such as `connection_failed` or `answer_too_large`. It can also be a
+   * code of a later server that this package does not know, and the text of the error then says so.
+   */
   get reason(): string | null;
 }

@@ -108,6 +108,14 @@ export class RequestError extends LobsterError {
 }
 
 /**
+ * A role of the database would see or write a new field, so nothing was saved. A dry run shows
+ * which roles. A person decides if they may use the field.
+ */
+export class RolesCanUseError extends RequestError {
+  static defaultCode = "roles_can_use";
+}
+
+/**
  * Another program changed the record after the read, so the server saved nothing. The values in
  * `expected` are not those of the record any more. Read the record again before you decide what to
  * write. The error has no values.
@@ -144,11 +152,13 @@ export function tooLarge(what, limit, advice) {
 
 /**
  * A write was sent, and nobody knows if the server saved it. `reason` is the code of the problem.
+ * It can also be a code of a later server that this package does not know.
  */
 export class UnknownOutcomeError extends LobsterError {
   static defaultCode = "unknown_outcome";
 
   get reason() {
-    return this.detail;
+    // A sentence for the reader can follow the code.
+    return this.detail?.split(".")[0] ?? null;
   }
 }

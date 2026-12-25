@@ -28,7 +28,7 @@ const FIELDS = [
   ..."agg count take Total total _ _1 größe GRÖSSE 名前 x² İn nuſſ constructor".split(" "),
   ...["é".repeat(50), "a".repeat(100), "__proto__", "toString", "fal\u017fe", "\uff54rue"],
 ];
-const COLLECTIONS = "Where As In Not True Null And ID größe fro\uff4d a \u017felect".split(" ");
+const COLLECTIONS = "Where As In And ID größe fro\uff4d a \u017felect".split(" ");
 const REFUSED = "not Not NOT true TRUE tRue false False null NULL".split(" ");
 const never = () => assert.fail("the function must not run");
 

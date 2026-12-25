@@ -149,6 +149,7 @@ test("one connection serves all operations", async (t) => {
     upload: () => client.uploadFile("things", id, "scan", file),
     download: () => client.downloadFile("things", id, "scan"),
     describe: () => client.describe(),
+    info: () => client.info(),
     health: () => client.health(),
     ready: () => client.ready(),
   };

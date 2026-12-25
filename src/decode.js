@@ -13,6 +13,7 @@ const DECIMAL = /^-?[0-9]{1,40}(?:\.[0-9]{1,40})?$/;
 // reads an error more than one time.
 const MAX_ERROR = 256 << 10;
 const STATES = ["before", "after", "record"];
+const HASH = /^[0-9a-f]{64}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 function invalid(detail, operation = null) {
@@ -29,6 +30,14 @@ function hide(value, ...names) {
     },
   });
   return Object.freeze(value);
+}
+
+/** Returns the members that this version does not read. No error may have a part of them. */
+function others(source, ...known) {
+  const names = Object.keys(source).filter((name) => !known.includes(name));
+  const other = Object.create(null);
+  for (const name of names) other[name] = plainValue(source[name]);
+  return Object.freeze(other);
 }
 
 const isText = (value) => typeof value === "string";
@@ -121,28 +130,41 @@ function toFloat(value) {
   throw invalid("a value does not fit its type");
 }
 
-/** The contract has JSON numbers only in the types above, in `json` and in the size of a `file`. */
+/** Reads a value of a type that has no JSON numbers, or one without a type. */
 function toOther(value) {
-  // With a new type or without one, the number has perhaps lost digits.
+  // The number has perhaps lost digits.
   if (typeof value !== "number") return plainValue(value);
   throw invalid("a value does not fit its type");
 }
+
+/** An older server does not send the hash of a file. Then the member is missing. */
+function toFile(value) {
+  const file = toOther(value);
+  if (!isObject(file) || !Object.hasOwn(file, "sha256")) return file;
+  if (isText(file.sha256) && HASH.test(file.sha256)) return file;
+  throw invalid("a value does not fit its type");
+}
+
+const WITHOUT_NUMBERS = ["", "string", "choice", "bool", "date", "timestamp", "appointment"];
 
 function converterOf(type) {
   if (type === "int") return toInt;
   if (type.startsWith("link ")) return toLink;
   if (type === "decimal" || type.startsWith("money ")) return toDecimal;
   if (type === "float") return toFloat;
-  return type === "json" ? plainValue : toOther;
+  if (type === "file") return toFile;
+  // A later server can have a new type. Its value is read as one of the type json.
+  return WITHOUT_NUMBERS.includes(type) ? toOther : plainValue;
 }
 
 /** The answer to a query. `console.log` does not show its rows. */
 export class Result {
-  constructor(columns, types, rows, stats) {
+  constructor(columns, types, rows, stats, other) {
     this.columns = Object.freeze(columns);
     this.types = Object.freeze(types);
     this.rows = rows;
-    this.stats = Object.freeze(stats);
+    this.stats = stats;
+    this.other = other;
     Object.freeze(this);
   }
 
@@ -160,7 +182,8 @@ export class Result {
   }
 
   [inspect.custom]() {
-    return { columns: this.columns, types: this.types, rows: "<hidden>", stats: this.stats };
+    const { columns, types, stats } = this;
+    return { columns, types, rows: "<hidden>", stats, other: "<hidden>" };
   }
 }
 
@@ -177,13 +200,16 @@ export function decodeResult(answer) {
     for (const row of rows) if (row[at] !== null) row[at] = convert(row[at]);
   });
   const stats = field(body, "stats", isObject);
-  return new Result(columns, types, rows, {
+  const shown = {
     rows: field(stats, "rows", isCount),
     truncated: field(stats, "truncated", isFlag),
     plan: maybe(stats, "plan", isText),
     scanned: maybe(stats, "scanned", isCount),
     elapsedUs: maybe(stats, "elapsed_us", isCount),
-  });
+    other: others(stats, "rows", "truncated", "plan", "scanned", "elapsed_us"),
+  };
+  const other = others(body, "columns", "types", "rows", "stats");
+  return new Result(columns, types, rows, hide(shown, "other"), other);
 }
 
 /** The first row of an answer that `decodeResult` accepted, with each value as its text. */
@@ -226,19 +252,75 @@ function typed(entries, types, collection) {
 
 const triggersOf = (body) => listOf(body, "triggers", isObject, []).map(plainValue);
 
+/** Returns the names of the roles, or if there is one, or `null` when it is not told. */
+function rolesOf(source, name) {
+  if (!Object.hasOwn(source, name)) return null;
+  return isFlag(source[name]) ? source[name] : listOf(source, name, isText);
+}
+
+function addedFieldsOf(body) {
+  return listOf(body, "added_fields", isObject, []).map((source) => {
+    const roles = ["visible_to_roles", "writable_by_roles"];
+    const added = {
+      collection: field(source, "collection", isText),
+      field: field(source, "field", isText),
+      filled: field(source, "filled", isCount),
+      visibleToRoles: rolesOf(source, roles[0]),
+      writableByRoles: rolesOf(source, roles[1]),
+      other: others(source, "collection", "field", "filled", ...roles),
+    };
+    return hide(added, "other");
+  });
+}
+
+function secondLinksOf(body) {
+  const names = ["collection", "field", "target", "use"];
+  return listOf(body, "second_links", isObject, []).map((source) => {
+    const link = Object.fromEntries(names.map((name) => [name, field(source, name, isText)]));
+    return hide({ ...link, other: others(source, ...names) }, "other");
+  });
+}
+
+/** Reads the new fields. A member that the server should have sent and did not is `null`. */
+function newFieldsOf(body, isExpected) {
+  const isTold = isExpected || Object.hasOwn(body, "added_fields");
+  return {
+    addedFields: isTold ? addedFieldsOf(body) : null,
+    secondLinks: isTold || Object.hasOwn(body, "second_links") ? secondLinksOf(body) : null,
+  };
+}
+
+// The members that a write and a dry run have.
+const BOTH = ["committed", "types", "triggers", "added_fields", "second_links"];
+
 /** Reads for how many milliseconds the server knows the key of a write, or `null`. */
 export function decodeKeyTime(answer) {
-  const { idempotency = null } = readObject(answer);
+  const seconds = keySecondsOf(readObject(answer));
+  return seconds === null ? null : seconds * 1000;
+}
+
+export function decodeInfo(answer) {
+  const body = readObject(answer);
+  const info = {
+    version: field(body, "version", isText),
+    schemaChanges: listOf(body, "schema_changes", isText, []),
+    keySeconds: keySecondsOf(body),
+    other: others(body, "version", "schema_changes", "idempotency"),
+  };
+  return hide(info, "other");
+}
+
+function keySecondsOf({ idempotency = null }) {
   if (idempotency === null) return null;
   const seconds = isObject(idempotency) ? (idempotency.seconds ?? null) : 0;
   if (seconds === null) return null;
   if (!Number.isSafeInteger(seconds) || seconds < 1) {
     throw new ProtocolError(null, { detail: "the answer has no valid 'idempotency'" });
   }
-  return seconds * 1000;
+  return seconds;
 }
 
-export function decodeWrite(answer) {
+export function decodeWrite(answer, addsFields = false) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
@@ -253,11 +335,14 @@ export function decodeWrite(answer) {
     defaultsComplete: field(body, "defaults_complete", isFlag, true),
     triggers: triggersOf(body),
     replayed: isReplayed,
+    // A repeated answer does not have them, also when the write added a field.
+    ...newFieldsOf(body, !isReplayed && !addsFields),
+    other: others(body, ...BOTH, "inserted_ids", "change", "defaults", "defaults_complete"),
   };
-  return hide(written, "defaults", "triggers");
+  return hide(written, "defaults", "triggers", "other");
 }
 
-export function decodeDryRun(answer) {
+export function decodeDryRun(answer, addsFields = false) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "dry_run", (value) => value === true);
   field(body, "committed", (value) => value === false);
@@ -267,8 +352,10 @@ export function decodeDryRun(answer) {
     records: typed(listOf(body, "records", isObject), types),
     more: field(body, "more", isCount),
     triggers: triggersOf(body),
+    ...newFieldsOf(body, !addsFields),
+    other: others(body, ...BOTH, "dry_run", "records", "more"),
   };
-  return hide(tried, "records", "triggers");
+  return hide(tried, "records", "triggers", "other");
 }
 
 export function decodeHistory(answer, collection) {
@@ -276,7 +363,9 @@ export function decodeHistory(answer, collection) {
   const name = Object.hasOwn(body, "states") ? "states" : "changes";
   const types = typesOf(body);
   const entries = typed(listOf(body, name, isObject), types, collection);
-  return hide({ types, entries, more: field(body, "more", isCount) }, "entries");
+  const more = field(body, "more", isCount);
+  const other = others(body, "types", name, "more");
+  return hide({ types, entries, more, other }, "entries", "other");
 }
 
 /** Returns `before` for the next page of the log. */
@@ -295,10 +384,21 @@ export function decodeUpload(answer) {
   return maybe(body, "change", isCount);
 }
 
+/** Compares the hash of the server with the received bytes. An older server sends none. */
+function checkedHash(answer) {
+  const wanted = answer.headers.get("lobster-file-sha256") ?? null;
+  if (wanted === null) return null;
+  if (!HASH.test(wanted)) throw invalid("the answer has no valid hash of the file");
+  if (answer.hasHash(wanted)) return wanted;
+  const detail = "the file is not the one that the server has";
+  throw new ProtocolError("file_hash_mismatch", { detail });
+}
+
 export function decodeDownload(answer) {
   const header = answer.headers.get("content-disposition") ?? "";
   const coded = /^attachment; filename\*=UTF-8''((?:[A-Za-z0-9._-]|%[0-9A-F]{2})+)$/.exec(header);
   if (!coded) throw invalid("the answer is not a file of LobsterDB");
+  const sha256 = checkedHash(answer);
   const raw = coded[1].replace(/%(..)/g, (_, code) =>
     String.fromCharCode(Number.parseInt(code, 16)),
   );
@@ -306,12 +406,12 @@ export function decodeDownload(answer) {
   // show bytes of other data.
   const content = Buffer.from(new Uint8Array(answer.body).buffer);
   const name = Buffer.from(raw, "latin1").toString("utf8");
-  return { name, size: content.length, content };
+  return { name, size: content.length, sha256, content };
 }
 
-/** Hides the name and the bytes of a file. */
-export function asDownload({ name, size, content }) {
-  return hide({ name, size, content }, "name", "content");
+/** Hides the name, the hash and the bytes of a file. */
+export function asDownload({ name, size, sha256, content }) {
+  return hide({ name, size, sha256, content }, "name", "sha256", "content");
 }
 
 export function decodeText(answer) {
@@ -320,10 +420,12 @@ export function decodeText(answer) {
 
 export function decodeBackup(answer) {
   const body = readObject(answer);
-  return Object.freeze({
+  const made = {
     file: field(body, "file", isText),
     records: field(body, "records", isCount),
-  });
+    other: others(body, "file", "records"),
+  };
+  return hide(made, "other");
 }
 
 /**

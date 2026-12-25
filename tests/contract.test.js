@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import * as sdk from "../src/index.js";
+import { NOT_SAVED, OPEN } from "../src/call.js";
 import * as requests from "../src/requests.js";
 import { PACKAGE } from "./programs.js";
 import {
@@ -145,7 +146,7 @@ test("errors have the code of the server", async (t) => {
     [409, "not_unique", sdk.RequestError],
     [413, "request_too_large", sdk.RequestError],
     [421, "wrong_host", sdk.RequestError],
-    [422, "a_code_of_the_future", sdk.RequestError],
+    [422, "check_failed", sdk.RequestError],
     [429, "rate_limited", sdk.BusyError],
     [503, "busy", sdk.BusyError],
     [507, "disk_full", sdk.ServerError],
@@ -383,9 +384,9 @@ test("a JSON number that can lose digits is an error in each answer", async (t) 
     ...["int", "link customers", "decimal", "money EUR"].flatMap((type) =>
       numbers.map((number) => [type, number]),
     ),
-    // A new type, or one that has no numbers in the contract.
-    ["percent", "0.10000000000000000001"],
+    // A type that has no numbers in the contract.
     ["string", large],
+    ["file", large],
     // An answer without the type of the field.
     [undefined, large],
   ];
@@ -437,6 +438,18 @@ test("the numbers in a json value are those of JavaScript", async (t) => {
   assert.deepEqual({ ...value }, { a: 2 ** 53, b: 0.1, c: "9007199254740993" });
 });
 
+test("a value of a new type is one of JSON", async (t) => {
+  const rows = [["#"], [{ constructor: [1, null] }], ["1.50"], [true]];
+  const text = JSON.stringify(result(rows, ["percent"])).replace('"#"', "0.10000000000000000001");
+  const client = clientFor(t, await falseServer(t, answer(Buffer.from(text))));
+  const found = await client.query("things");
+  assert.deepEqual(found.types, ["percent"]);
+  const [[number], [object], [amount], [flag]] = found.rows;
+  assert.deepEqual([number, amount, flag], [0.1, "1.50", true]);
+  assert.equal(Object.getPrototypeOf(object), null);
+  assert.deepEqual({ ...object }, { constructor: [1, null] });
+});
+
 test("a wrong server cannot keep the pages of the history running", async (t) => {
   const page = answer({ changes: [{ change: 3 }], more: 0 });
   const client = clientFor(t, await falseServer(t, page));
@@ -444,6 +457,16 @@ test("a wrong server cannot keep the pages of the history running", async (t) =>
     for await (const entry of client.iterateHistory()) assert.equal(entry.change, 3);
   };
   await fails(sdk.ProtocolError, read);
+});
+
+test("the client knows each code of the contract", () => {
+  const source = readFileSync(join(PACKAGE, "conformance/openapi.yaml"), "utf8");
+  const [, text] = /x-known-codes:\n((?: +"\d{3}": \[.*\]\n)+)/.exec(source);
+  const codes = [...text.matchAll(/\[(.*)\]/g)].flatMap(([, list]) => list.split(", "));
+  assert.ok(codes.length > 30);
+  assert.deepEqual([...NOT_SAVED, ...OPEN].sort(), [...new Set(codes)].sort());
+  // The contract promises for all others that nothing was saved.
+  assert.deepEqual(codes.filter((code) => !NOT_SAVED.has(code)), ["internal"]);
 });
 
 test("only the reads of the contract are sent again", () => {
@@ -467,6 +490,7 @@ test("only the reads of the contract are sent again", () => {
     uploadFile: requests.uploadFile("a", 1, "f", { name: "n", content }),
     downloadFile: requests.downloadFile("a", 1, "f"),
     describe: requests.describe(),
+    info: requests.info(),
     backup: requests.backup(),
     isUp: requests.isUp("health"),
   };

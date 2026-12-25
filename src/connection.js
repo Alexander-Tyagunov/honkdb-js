@@ -1,5 +1,6 @@
 // The way to the server: node:http with connections that this file opens and checks itself.
 
+import { createHash } from "node:crypto";
 import { Agent, request as startRequest } from "node:http";
 import { isIP, connect as connectPlain } from "node:net";
 import { connect as connectTls } from "node:tls";
@@ -17,7 +18,7 @@ import { waitFor } from "./wait.js";
 const IDLE_TIME = 5000;
 const MAX_HEAD = 32 << 10;
 const MAX_EARLY = 4;
-// The headers of the contract, and those that a proxy for TLS adds.
+// The headers of the contract without those of LobsterDB, and those that a proxy for TLS adds.
 const USUAL = new Set([
   "cache-control",
   "connection",
@@ -28,10 +29,6 @@ const USUAL = new Set([
   "date",
   "deprecation",
   "keep-alive",
-  "lobster-api-version",
-  "lobster-replayed",
-  "lobster-request-check",
-  "lobster-request-id",
   "retry-after",
   "server",
   "strict-transport-security",
@@ -46,7 +43,13 @@ export const CHECK_FAILED = "request_check_failed";
 const CHECK_DETAIL =
   "the answer does not have the value of this request. " +
   "The server must support Lobster-Request-Check";
-const SINGLE = ["content-length", "transfer-encoding", "content-type", "content-encoding"];
+const SINGLE = [
+  "content-length",
+  "transfer-encoding",
+  "content-type",
+  "content-encoding",
+  "lobster-file-sha256",
+];
 
 /** Only the code of a system error stays, because its text can have an address. */
 function codeOf(value) {
@@ -229,7 +232,8 @@ function isUsual({ headers }, { rawHeaders }) {
     headers.has("content-length") &&
     // No header came two times.
     headers.size * 2 === rawHeaders.length &&
-    [...headers.keys()].every((name) => USUAL.has(name))
+    // A later server can have more headers of its own. They say nothing about the borders.
+    [...headers.keys()].every((name) => USUAL.has(name) || name.startsWith("lobster-"))
   );
 }
 
@@ -241,6 +245,7 @@ export class Answer {
   headers = new Map();
   #body = Buffer.alloc(0);
   #size = 0;
+  #hash = null;
 
   /** `check` is the random value of the request. The answer must have the same one. */
   constructor(maxBody, maxValues, check, isFile = false) {
@@ -248,6 +253,13 @@ export class Answer {
     this.isFile = isFile;
     this.maxValues = maxValues;
     this.check = check;
+    // The hash grows with the parts, so that a large file does not stop other work.
+    if (isFile) this.#hash = createHash("sha256");
+  }
+
+  /** Is this the SHA-256 of the body? It can answer only one time. */
+  hasHash(wanted) {
+    return this.#hash.digest("hex") === wanted;
   }
 
   get body() {
@@ -272,6 +284,7 @@ export class Answer {
     }
     part.copy(this.#body, this.#size);
     this.#size = size;
+    this.#hash?.update(part);
   }
 }
 

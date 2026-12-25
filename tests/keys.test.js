@@ -178,6 +178,16 @@ test("a server without keys", async (t) => {
   }
 });
 
+test("other members of the question do not count", async (t) => {
+  const odd = { version: null, schema_changes: "x", limits: [], name: 5, new: { a: 1 } };
+  for (const more of [odd, {}]) {
+    const data = answer({ idempotency: { seconds: 3600 }, ...more });
+    const { client, server } = await serve(t, [SAVED], [data]);
+    assert.equal((await client.write(WRITE)).change, 2);
+    assert.deepEqual([kindsOf(server), keysOf(server).length], ["iW", 1]);
+  }
+});
+
 test("an error of the question sends no write", async (t) => {
   const cases = [
     [refusal(401, "unauthorized"), sdk.AuthError],

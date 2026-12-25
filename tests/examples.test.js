@@ -16,18 +16,27 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { PACKAGE, run } from "./programs.js";
-import { falseServer, folderFor, makeCertificates, realServer } from "./support.js";
+import {
+  answer,
+  falseServer,
+  folderFor,
+  makeCertificates,
+  MARKER,
+  realServer,
+} from "./support.js";
 
 const README = readFileSync(join(PACKAGE, "README.md"), "utf8");
 const GUIDE = readFileSync(join(PACKAGE, "docs/guide.md"), "utf8");
 // Only these files run. The value is the role of the token that each one needs.
 const ROLES = {
+  "add-fields.js": "write",
   "connection.js": "read",
   "create-collection.js": "write",
   "edit.js": "write",
   "errors.js": "read",
   "files.js": "write",
   "query.js": "read",
+  "replace-file.js": "write",
   // Its test run needs a token that can write.
   "typed.ts": "write",
   "write-keys.js": "write",
@@ -112,7 +121,8 @@ test("the answers are those of the guide", async (t) => {
   };
   const start = (name, role = ROLES[name]) =>
     runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] });
-  for (const name of ["query.js", "errors.js", "typed.ts", "edit.js", "write.js"]) {
+  const reads = ["query.js", "errors.js", "typed.ts"];
+  for (const name of [...reads, "edit.js", "write.js", "add-fields.js"]) {
     const { output, stderr } = await start(name);
     assert.equal(output, answerIn(GUIDE, name), stderr);
   }
@@ -122,11 +132,50 @@ test("the answers are those of the guide", async (t) => {
   assert.equal(file.output, answerIn(GUIDE, "files.js"), file.stderr);
   assert.equal(readFileSync(join(folder, "bill.txt"), "utf8"), "24.50 EUR\n");
 
+  const replaced = await start("replace-file.js");
+  assert.equal(replaced.output, answerIn(GUIDE, "replace-file.js"), replaced.stderr);
   const again = await start("files.js");
   assert.match(again.stderr, /^Nothing was written: .*file_exists/);
   const refused = await start("write.js", "read");
   assert.equal(refused.stderr.trim(), "Not saved: dryRun: forbidden (status 403)");
   assert.deepEqual([again.code, refused.code], [1, 1]);
+});
+
+test("new fields need a person", async (t) => {
+  const folder = projectFor(t);
+  const added = { collection: "customers", field: "language", filled: 2 };
+  const tried = { committed: false, dry_run: true, records: [], more: 0 };
+  const cases = [
+    [{ added_fields: [] }, "new fields"],
+    [{}, "new fields"],
+  ];
+  for (const [one, other, problem] of [
+    [[], [], null],
+    [false, false, null],
+    [["own"], [], "could use"],
+    [[], ["own"], "could use"],
+    [true, false, "could use"],
+    [false, true, "could use"],
+    [undefined, undefined, "tell the roles"],
+    [undefined, [], "tell the roles"],
+    [[], undefined, "tell the roles"],
+    [undefined, ["own"], "tell the roles"],
+  ]) {
+    // JSON leaves an undefined member out.
+    const told = { ...added, visible_to_roles: one, writable_by_roles: other };
+    cases.push([{ added_fields: [told] }, problem]);
+  }
+  for (const [members, problem] of cases) {
+    const server = await falseServer(t, (request) => {
+      const isDry = request.includes('"dry_run":true');
+      return answer({ ...(isDry ? tried : { committed: true, inserted_ids: [] }), ...members });
+    });
+    const example = runExample(folder, "add-fields.js", server.url, { LOBSTER_TOKEN: MARKER });
+    const { output, stderr, code } = await example;
+    if (problem) assert.match(stderr, new RegExp(`${problem}.*: ask a person`));
+    else assert.match(output, /saved$/);
+    assert.deepEqual([server.requests.length, code], problem ? [1, 1] : [2, 0], stderr);
+  }
 });
 
 test("a write without an answer", async (t) => {

@@ -53,6 +53,7 @@ if (kind === "client") {
     () => client.uploadFile(collection, 1, "scan", file),
     () => client.downloadFile(collection, 1, "scan"),
     () => client.describe(),
+    () => client.info(),
     () => client.health(),
     () => client.ready(),
   ]) {
@@ -75,7 +76,7 @@ test("SDK-18: only the server gets a connection", async (t) => {
     return JSON.parse(output);
   };
   const [count, seen] = await run("client");
-  assert.equal(count, 10);
+  assert.equal(count, 11);
   assert.ok(seen.length);
   for (const one of seen) assert.deepEqual(one, ["connect", `127.0.0.1:${server.port}`]);
   const [, others] = await run("other");

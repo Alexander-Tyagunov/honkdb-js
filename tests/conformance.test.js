@@ -18,7 +18,7 @@ const CASES = new URL("../conformance/", import.meta.url);
 const MEMBERS = "name method path token json parts headers raw times answer".split(" ");
 const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split(" ");
 // The client has no operation for these. A new address must be here or in `actionOf`.
-const OTHER_PATHS = "/v1/info /v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
+const OTHER_PATHS = "/v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
 // The cases of these files need requests that the client cannot send, such as a load.
 const OTHER_FILES = ["export", "hidden_schema", "labels", "load", "repeat", "schema"];
 // What the client fills in when the server leaves it out.
@@ -70,7 +70,10 @@ function actionOf(source) {
   const { method = "POST", json, headers = [] } = source;
   if (path === "/v1/file") return fileAction(source, method, Object.fromEntries(headers));
   if (headers.length) throw new Left("a header that the client never sends");
-  if (method === "POST" && path === "/v1/backup") return (client) => client.backup();
+  if (method === "GET" && path === "/v1/info") return async (client) => ofInfo(await client.info());
+  if (method === "POST" && path === "/v1/backup") {
+    return async (client) => withOthers(await client.backup());
+  }
   if (method !== "POST") throw new Left("another method");
   if (json === undefined) throw new Left("a body that the client never writes");
   if (path === "/v1/query") {
@@ -110,7 +113,16 @@ function optionsOf({ max_rows: maxRows, zone }) {
 
 function fileAction(source, method, headers) {
   const query = queryOf(source);
-  if ([...query.keys()].join() !== "collection,id,field") {
+  const compared = query.get("expected");
+  const hash = headers["Lobster-File-Expected"];
+  const more = {};
+  if (method === "PUT" && compared === "null") more.expected = sdk.NO_FILE;
+  else if (compared === "sha256" && hash !== undefined) {
+    more.expected = hash;
+    delete headers["Lobster-File-Expected"];
+  }
+  const wanted = "expected" in more ? "collection,id,field,expected" : "collection,id,field";
+  if ([...query.keys()].join() !== wanted) {
     throw new Left("an address that the client never writes");
   }
   const place = [query.get("collection"), numberOf(query.get("id")), query.get("field")];
@@ -118,12 +130,13 @@ function fileAction(source, method, headers) {
   if (Object.keys(others).length) throw new Left("a header that the client never sends");
   if (method === "GET") {
     return async (client) => {
-      const { name, content } = await client.downloadFile(...place);
-      return { $text: content.toString("utf8"), $name: name };
+      const { name, content, sha256 } = await client.downloadFile(...place);
+      return { $text: content.toString("utf8"), $name: name, $sha256: sha256 };
     };
   }
   if (method !== "PUT" || coded === undefined) throw new Left("a file without a name");
-  const more = { name: decodeURIComponent(coded), content: Buffer.from(source.parts.join("")) };
+  more.name = decodeURIComponent(coded);
+  more.content = Buffer.from(source.parts.join(""));
   if (mediaType !== undefined) more.mediaType = mediaType;
   return async (client) => ofChange(await client.uploadFile(...place, more));
 }
@@ -144,13 +157,38 @@ function textOf(value, type) {
 const withoutNull = (body) =>
   Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null));
 
-function ofQuery({ columns, types, rows, stats }) {
+/** The members of an object, and next to them the ones that the client does not read. */
+function withOthers({ other, ...known }) {
+  assert.ok(!Object.keys(other).some((name) => Object.hasOwn(known, name)));
+  return { ...withoutNull(known), ...other };
+}
+
+function ofInfo({ schemaChanges, keySeconds, ...more }) {
+  const body = withOthers(more);
+  if (schemaChanges.length) body.schema_changes = schemaChanges;
+  if (keySeconds !== null) body.idempotency = { seconds: keySeconds };
+  return body;
+}
+
+/** The client has an empty list, or null after a repeated answer, for a missing member. */
+function ofAdded({ addedFields, secondLinks }) {
+  const added = (addedFields ?? []).map(({ visibleToRoles, writableByRoles, ...more }) =>
+    withOthers({ ...more, visible_to_roles: visibleToRoles, writable_by_roles: writableByRoles }),
+  );
+  const body = {};
+  if (added.length) body.added_fields = added;
+  if (secondLinks?.length) body.second_links = secondLinks.map(withOthers);
+  return body;
+}
+
+function ofQuery({ columns, types, rows, stats, other }) {
   const { elapsedUs, ...more } = stats;
   return {
     columns: [...columns],
     types: [...types],
     rows: rows.map((row) => row.map((value, at) => textOf(value, types[at]))),
-    stats: withoutNull({ ...more, elapsed_us: elapsedUs }),
+    stats: withOthers({ ...more, elapsed_us: elapsedUs }),
+    ...other,
   };
 }
 
@@ -172,8 +210,11 @@ function ofEntries(entries, types, collection) {
 
 const ofChange = (change) => withoutNull({ committed: true, change });
 
-function ofWrite({ insertedIds, change, types, defaults, defaultsComplete, triggers }) {
+function ofWrite(result) {
+  const { insertedIds, change, types, defaults, defaultsComplete, triggers, other } = result;
   return {
+    ...ofAdded(result),
+    ...other,
     ...ofChange(change),
     inserted_ids: insertedIds.map((id) => textOf(id, "int")),
     types,
@@ -183,16 +224,16 @@ function ofWrite({ insertedIds, change, types, defaults, defaultsComplete, trigg
   };
 }
 
-function ofDryRun({ types, records, more, triggers }) {
+function ofDryRun({ types, records, more, triggers, other, ...added }) {
   const body = { types, records: ofEntries(records, types), more, triggers };
-  return { ...body, committed: false, dry_run: true };
+  return { ...body, ...ofAdded(added), ...other, committed: false, dry_run: true };
 }
 
-function ofHistory({ types, entries, more }) {
+function ofHistory({ types, entries, more, other }) {
   // For one record, the entries do not have its collection, but `types` has only that one.
   const names = Object.keys(types);
   const collection = names.length === 1 ? names[0] : undefined;
-  return { types, changes: ofEntries(entries, types, collection), more };
+  return { types, changes: ofEntries(entries, types, collection), more, ...other };
 }
 
 function ofError(error) {
@@ -240,6 +281,7 @@ function hasPath(body, path) {
 
 function kindOf({ status, code }) {
   if (code === "record_changed") return sdk.RecordChangedError;
+  if (code === "roles_can_use") return sdk.RolesCanUseError;
   if ([401, 403].includes(status)) return sdk.AuthError;
   if ([429, 503].includes(status)) return sdk.BusyError;
   return status < 500 ? sdk.RequestError : sdk.ServerError;
@@ -256,6 +298,8 @@ function problems(wanted, status, body) {
   for (const path of wanted.lacks ?? []) check(!hasPath(body, path), `it has ${path}`);
   const name = wanted.headers?.["content-disposition"]?.split("''")[1];
   check(!name || body.$name === decodeURIComponent(name), "the name of the file");
+  const hash = wanted.headers?.["lobster-file-sha256"];
+  check(!hash || body.$sha256 === hash, "the hash of the file");
   return found;
 }
 
@@ -280,7 +324,14 @@ async function start(t, flags, more) {
   return (source) => {
     const token = tokenOf(source, tokens);
     // Without a repeat, each case is one request.
-    if (!clients.has(token)) clients.set(token, clientFor(t, server, { retries: 0 }, token));
+    if (!clients.has(token)) {
+      try {
+        clients.set(token, clientFor(t, server, { retries: 0 }, token));
+      } catch (error) {
+        if (!(error instanceof sdk.ConfigError)) throw error;
+        throw new Left("a token that the client refuses");
+      }
+    }
     return clients.get(token);
   };
 }
@@ -299,6 +350,10 @@ function prepare(source, clientOf) {
     );
     source.json = JSON.parse(texts.join(""));
     source.headers = [];
+  }
+  if (source.name === "add fields: a fill") {
+    // Later cases need this change. The client selects its keys itself.
+    source.headers = source.headers.filter(([name]) => name !== "Idempotency-Key");
   }
   // First the token, which takes its header out of the case.
   const client = clientOf(source);

@@ -21,13 +21,15 @@ function classOf(name) {
 }
 
 test("the types name each class of the package, and no other one", () => {
-  const names = [...TYPES.matchAll(/^export class (\w+)/gm)].map(([, name]) => name);
+  const names = [...TYPES.matchAll(/^export (?:class|const) (\w+)/gm)].map(([, name]) => name);
   assert.deepEqual(names.sort(), Object.keys(sdk).sort());
-  assert.doesNotMatch(TYPES, /^export (?:const|function|let|default|enum)/m);
+  const others = /^export (?:const (?!NO_FILE: unique symbol;$)|function|let|default|enum)/m;
+  assert.doesNotMatch(TYPES, others);
 });
 
 test("the types have the public members of each class", () => {
   for (const [name, kind] of Object.entries(sdk)) {
+    if (kind === sdk.NO_FILE) continue;
     const text = classOf(name);
     for (const member of Object.getOwnPropertyNames(kind.prototype)) {
       if (["constructor", "name"].includes(member)) continue;

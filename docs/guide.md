@@ -44,6 +44,11 @@ White Desk 136.99
 - An answer has at most 1,000 rows, or `maxRows` in the third argument, which can be up to 100,000.
   `result.stats.truncated` is `true` when there are more.
 - `zone: "Europe/Berlin"` in the third argument sets the time zone of one query.
+- **Read a value by the name of its column, and not by its place**, when the query has no `select`. Somebody can add a
+  field at any time, and the result then has one column more. `types` and `columns` are right only for the same answer.
+- `result.other` has the members of the answer that this version of the client does not read. The other results have it
+  too. A later server can send more than the client knows. `console.log` does not show these members, because they can
+  be data. Their numbers can lose digits, as in a `json` field.
 
 Make one client for the program, and call `close()` at the end. `await using` closes it too, where Node.js has it.
 
@@ -61,9 +66,10 @@ Make one client for the program, and call `close()` at the end. `await using` cl
 | `date` | `string`, such as `2026-12-24` | `new Param("date", "2026-12-24")` |
 | `timestamp` | `string` in UTC, such as `2026-12-24T04:33:42.5Z` | `Date` |
 | `appointment` | `string`, with the zone in brackets | `new Param("appointment", "2027-05-03T09:00:00[Europe/Paris]")` |
-| `file` | an object with `name`, `type` and `size` | not possible |
+| `file` | an object with `name`, `type`, `size` and `sha256`. An older server sends no `sha256` | not possible |
 | `json` | the value. A whole number above 2^53, or a fraction with more than 15 digits, can lose digits | not possible |
 | null | `null` | `null` |
+| a type that the client does not know | the value as in a `json` field, so a number can lose digits | not possible |
 
 - **A `number` is exact only up to 2^53 - 1.** The client refuses a larger whole number, so give a `bigint`. It returns
   a `decimal` and an amount of money as a `string`, because a `number` would change them. A `decimal` has at most 29
@@ -121,8 +127,9 @@ program changed one of them, the client reads them again and runs the function a
 - After a lost answer to the write, you get an `UnknownOutcomeError`, and the function does not run again. See [When the
   answer is lost](#when-the-answer-is-lost).
 - A record that does not exist, or that the token cannot read, is a `RequestError` with the code `record_not_found`.
-- A field with the type `file` or `json` is a `ConfigError` before the function runs. The server refuses a computed
-  field with the code `invalid_value` after the function ran one time. In both cases, nothing is saved.
+- A field with the type `file` or `json`, or with one that the client does not know, is a `ConfigError` before the
+  function runs. The server refuses a computed field with the code `invalid_value` after the function ran one time. In
+  both cases, nothing is saved.
 
 ## Write
 
@@ -180,6 +187,75 @@ An id that you send is a number, or a text without a sign and without zeros befo
 `"+1"` in the `id` of a change and in a `Param` with a link type, and sends nothing. It does not know which fields of a
 `record` are links, so the server checks those. No record has the id 0.
 
+### Add fields to a collection
+
+`add_fields` is an operation for `write` and `dryRun`. The new fields come after the ones that are there. The members of
+`fields` are the same as for `create_collection`. **This example adds a field to all customers.** Try it with the demo
+shop, and start with the dry run:
+
+```js
+import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+
+const change = {
+  op: "add_fields",
+  collection: "customers",
+  fields: [{ name: "language", type: "string" }],
+  fill: { language: "en" },
+};
+function problemOf(addedFields) {
+  if (!addedFields?.length) return "The server does not tell the new fields";
+  // Each is a list of names, or true or false, or null when the server does not tell it.
+  const roles = addedFields.flatMap((one) => [one.visibleToRoles, one.writableByRoles]);
+  if (roles.includes(null)) return "The server does not tell the roles";
+  return roles.flat().some(Boolean) ? "Roles of the database could use the field" : null;
+}
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const { addedFields } = await db.dryRun([change]);
+  const problem = problemOf(addedFields);
+  if (problem) {
+    console.error(`${problem}: ask a person`);
+    process.exitCode = 1;
+  } else {
+    for (const { field, filled } of addedFields) {
+      console.log(field, "gets a value in", filled, "records");
+    }
+    await db.write([change], { reason: "the language of a customer" });
+    console.log("saved");
+  }
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  const isOpen = error instanceof UnknownOutcomeError;
+  const open = "Saved or not: look before you send it again";
+  console.error(isOpen ? open : `Not saved: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+language gets a value in 5000 records
+saved
+```
+
+- `fill` gives the records that are there a value. Without it, they have `null` in the new field, also when the field
+  has a `default`. The client refuses a `fill` that is `null` or empty or has a `null` in it, and an empty list of
+  `fields`. It sends nothing then.
+- **Each role of the database that can use the collection can use the new field at once.** The dry run tells which ones,
+  in `visibleToRoles` and `writableByRoles`: a list of names for a token with the role `admin`, and `true` or `false`
+  for another token. After a write, both are `null`, which means "not told" and not "no role".
+- When there is such a role, the server saves nothing, and you get a `RolesCanUseError` with the code `roles_can_use`. A
+  person must decide if these roles may use the field. The person's yes is the member `roles_can_use` of the operation.
+  The client never adds it, and a program or an agent must not add it without a person.
+- `secondLinks` is a warning. The collection has two links to the same collection now, so a query with `has(orders)`
+  must name one of them. `use` has the right text, such as `has(orders.customer)`. Change your saved queries.
+- `addedFields` and `secondLinks` are `null` when the server does not tell them, for example after a lost answer that it
+  repeats. `null` does not mean that no field was added. Look at the columns of the collection then.
+- `schemaChanges` in the answer of `db.info()` has the operations of this kind that the server knows. It is empty for an
+  older server, which refuses `add_fields` with the code `invalid_request` and saves nothing.
+
 ### Compare the old values yourself
 
 An `update` or a `delete` in `write` can have `expected`: the values that you read before. When one of them is different
@@ -187,7 +263,8 @@ now, the server saves nothing of the whole call, and you get a `RecordChangedErr
 again. Read the record again, and decide then.
 
 The client refuses an `expected` that is `null`, `undefined`, `{}` or not an object, and sends nothing. Leave it out for
-a write that compares nothing. In `expected`, a field with `null` means that the field is still empty.
+a write that compares nothing. In `expected`, a field with `null` means that the field is still empty. For a field with
+a file, the value is its `sha256`.
 
 ```json
 {"op": "update", "collection": "bills", "id": 7, "expected": {"status": "sent"}, "record": {"status": "paid"}}
@@ -354,6 +431,54 @@ try {
   replaced, and the code of the error is `file_exists`.
 - Without `to`, the bytes are in `file.content`.
 - **`file.name` comes from the person who saved the file. Do not use it as a path.**
+- The client compares the bytes with the SHA-256 that the server sends. When they are different, you get a
+  `ProtocolError` with the code `file_hash_mismatch`, and the file `to` goes away. The check is at the end, so do not
+  use the file `to` before the promise of `downloadFile` resolves. `file.sha256` is `null` when an older server sends no
+  hash. Then there is no check.
+
+### Replace only the file that you read
+
+With `expected`, the server saves the new file only when the field still has the file with this SHA-256. With `expected:
+NO_FILE`, it saves the file only when the field has none. `NO_FILE` is an export of the package. Otherwise you get a
+`RecordChangedError`, and nothing is saved.
+
+```js
+import { Client, RecordChangedError } from "lobsterdb";
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const { name, content: old, sha256 } = await db.downloadFile("documents", 1, "scan");
+  if (sha256 === null) throw new Error("This server does not tell the hash of a file");
+  const content = Buffer.concat([old, Buffer.from("paid\n")]);
+  await db.uploadFile("documents", 1, "scan", { name, content, expected: sha256 });
+  console.log("the file has", content.length, "bytes now");
+} catch (error) {
+  if (!(error instanceof RecordChangedError)) throw error;
+  console.error("Another program changed the file: read it again");
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+the file has 15 bytes now
+```
+
+- Only the content is compared, and not the name or the type.
+- The client refuses `null`, `undefined` and each other text, and sends nothing. So a hash that is missing never turns
+  off the comparison. For an upload that compares nothing, leave `expected` out.
+- The client never sends a file again. After an `UnknownOutcomeError`, read the hash of the file. It tells what is saved
+  now, but not who saved it.
+- To remove a file with the same comparison, use `write`:
+
+```json
+{"op": "update", "collection": "documents", "id": 1, "expected": {"scan": "<sha256>"}, "record": {"scan": null}}
+```
+
+- The value of a file field from an answer is not a file. In a `record`, the server refuses it with the code
+  `invalid_value`.
+- **Keep a hash as private as the file.** Who has the hash and a copy of some file can find out that they are the same.
 
 ## Errors
 
@@ -368,10 +493,11 @@ Each error of the client is a `LobsterError`.
 | `AuthError` | the token is not valid, or its role does not permit the call | no |
 | `RequestError` | the server refused the request | no |
 | `RecordChangedError` | another program changed the record, so an `expected` value is not right any more | no |
+| `RolesCanUseError` | a role of the database could use a new field, and a person must decide. It is also a `RequestError` | no |
 | `BusyError` | the server is busy, or the token sent too many requests | no |
 | `ServerError` | the server failed. For a write, this is only a full disk | no |
 | `ProtocolError` | the answer is not one of this API, not one to this request, or too large | no |
-| `UnknownOutcomeError` | a write was sent, and there is no clear answer | **yes** |
+| `UnknownOutcomeError` | a write was sent, and there is no clear answer, or one with a code that the client does not know | **yes** |
 
 ```js
 import { AuthError, BusyError, Client, LobsterError } from "lobsterdb";
@@ -410,6 +536,10 @@ did you mean 'price'?
 
 - The text of an error has the operation, the code and the status. It has no value of the server, no address and no
   token. `error.code` is for programs, and `error.requestId` finds the request in the log of the server.
+- A later server can answer with a code that the client does not know. After `write`, `edit`, `uploadFile` or `backup`,
+  that is an `UnknownOutcomeError`, because the client cannot tell if something is saved. `error.reason` has the code,
+  and the client does not send the request again. Look at the data, and read `error.serverMessage()`, before you send it
+  again. A read or a dry run saves nothing, so such a code is there a `RequestError`, or the class of its status.
 - **`error.serverMessage()` can have data.** Do not write it to a log, and do not show it to other people.
 
 ### What a log or another tool can see
@@ -469,6 +599,9 @@ try {
 - `ready()` tells if the server can answer queries, and `health()` if it runs. They send no token. They are also `false`
   when the client refuses the certificate. The error of a query tells the reason. When a proxy answers instead of the
   server, they give a `ProtocolError`, see [below](#an-answer-to-another-request).
+
+- `info()` tells the `version` of the server, its `schemaChanges` and in `keySeconds` for how long it knows a key. The
+  other members of the answer are in `other`, such as `limits`.
 
 ### One connection for several requests
 

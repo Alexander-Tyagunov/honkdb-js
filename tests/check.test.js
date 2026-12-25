@@ -71,6 +71,7 @@ test("each attempt has a new value", async (t) => {
     () => other.write(WRITE),
     () => other.dryRun(WRITE),
     () => other.describe(),
+    () => other.info(),
     () => other.history(),
     () => other.uploadFile("a", 1, "b", { name: "a.txt", content: Buffer.from("a") }),
     () => other.downloadFile("a", 1, "b"),
