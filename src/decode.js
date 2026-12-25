@@ -281,6 +281,15 @@ function secondLinksOf(body) {
   });
 }
 
+/** Reads the new fields. A member that the server should have sent and did not is `null`. */
+function newFieldsOf(body, isExpected) {
+  const isTold = isExpected || Object.hasOwn(body, "added_fields");
+  return {
+    addedFields: isTold ? addedFieldsOf(body) : null,
+    secondLinks: isTold || Object.hasOwn(body, "second_links") ? secondLinksOf(body) : null,
+  };
+}
+
 // The members that a write and a dry run have.
 const BOTH = ["committed", "types", "triggers", "added_fields", "second_links"];
 
@@ -311,14 +320,12 @@ function keySecondsOf({ idempotency = null }) {
   return seconds;
 }
 
-export function decodeWrite(answer) {
+export function decodeWrite(answer, addsFields = false) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
   // Only a repeated answer has a 0, for a record whose id the server does not give any more.
   const isReplayed = answer.headers.get("lobster-replayed") === "yes";
-  // It does not have these members, also when the write added a field.
-  const isTold = (name) => !isReplayed || Object.hasOwn(body, name);
   const readId = (id) => (isReplayed && id === "0" ? null : toId(id));
   const written = {
     insertedIds: listOf(body, "inserted_ids", () => true).map(readId),
@@ -328,14 +335,14 @@ export function decodeWrite(answer) {
     defaultsComplete: field(body, "defaults_complete", isFlag, true),
     triggers: triggersOf(body),
     replayed: isReplayed,
-    addedFields: isTold("added_fields") ? addedFieldsOf(body) : null,
-    secondLinks: isTold("second_links") ? secondLinksOf(body) : null,
+    // A repeated answer does not have them, also when the write added a field.
+    ...newFieldsOf(body, !isReplayed && !addsFields),
     other: others(body, ...BOTH, "inserted_ids", "change", "defaults", "defaults_complete"),
   };
   return hide(written, "defaults", "triggers", "other");
 }
 
-export function decodeDryRun(answer) {
+export function decodeDryRun(answer, addsFields = false) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "dry_run", (value) => value === true);
   field(body, "committed", (value) => value === false);
@@ -345,8 +352,7 @@ export function decodeDryRun(answer) {
     records: typed(listOf(body, "records", isObject), types),
     more: field(body, "more", isCount),
     triggers: triggersOf(body),
-    addedFields: addedFieldsOf(body),
-    secondLinks: secondLinksOf(body),
+    ...newFieldsOf(body, !addsFields),
     other: others(body, ...BOTH, "dry_run", "records", "more"),
   };
   return hide(tried, "records", "triggers", "other");

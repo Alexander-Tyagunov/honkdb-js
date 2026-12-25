@@ -107,6 +107,28 @@ test("a repeated answer does not tell the new fields", async (t) => {
   assert.equal(between.requests.length, 1);
 });
 
+test("new fields that the server does not tell", async (t) => {
+  const link = { collection: "a", field: "b", target: "c", use: "d" };
+  const undo = { op: "undo", change: 1 };
+  for (const [body, name] of [
+    [SAVED, "write"],
+    [TRIED, "dryRun"],
+  ]) {
+    for (const [change, members, added, second] of [
+      [NOTE, {}, undefined, undefined],
+      [NOTE, { second_links: [link] }, undefined, 1],
+      [NOTE, { added_fields: [ADDED] }, 1, 0],
+      [NOTE, { added_fields: [] }, 0, 0],
+      [undo, {}, 0, 0],
+    ]) {
+      const client = clientFor(t, await falseServer(t, answer({ ...body, ...members })));
+      const got = await client[name]([{ op: "keep_history" }, change]);
+      assert.deepEqual([got.addedFields?.length, got.secondLinks?.length], [added, second]);
+      if (added === undefined) assert.equal(got.addedFields, null);
+    }
+  }
+});
+
 test("the three answers about roles", async (t) => {
   const send = async (more) => {
     const body = { ...TRIED, added_fields: [{ ...ADDED, ...more }] };

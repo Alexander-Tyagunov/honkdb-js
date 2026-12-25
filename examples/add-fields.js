@@ -8,7 +8,9 @@ const change = {
 };
 const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
 try {
-  const [added] = (await db.dryRun([change])).addedFields;
+  const { addedFields } = await db.dryRun([change]);
+  if (addedFields === null) throw new Error("The server does not tell the new fields");
+  const [added] = addedFields;
   console.log(added.field, "gets a value in", added.filled, "records");
   const seen = [added.visibleToRoles, added.writableByRoles].flat();
   if (seen.some(Boolean)) {

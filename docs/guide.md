@@ -204,7 +204,9 @@ const change = {
 };
 const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
 try {
-  const [added] = (await db.dryRun([change])).addedFields;
+  const { addedFields } = await db.dryRun([change]);
+  if (addedFields === null) throw new Error("The server does not tell the new fields");
+  const [added] = addedFields;
   console.log(added.field, "gets a value in", added.filled, "records");
   const seen = [added.visibleToRoles, added.writableByRoles].flat();
   if (seen.some(Boolean)) {
@@ -240,8 +242,8 @@ saved
   The client never adds it, and a program or an agent must not add it without a person.
 - `secondLinks` is a warning. The collection has two links to the same collection now, so a query with `has(orders)`
   must name one of them. `use` has the right text, such as `has(orders.customer)`. Change your saved queries.
-- After a lost answer that the server repeats, `addedFields` and `secondLinks` are `null`. The fields are saved, but the
-  server does not tell them again.
+- `addedFields` and `secondLinks` are `null` when the server does not tell them, for example after a lost answer that it
+  repeats. `null` does not mean that no field was added. Look at the columns of the collection then.
 - `schemaChanges` in the answer of `db.info()` has the operations of this kind that the server knows. It is empty for an
   older server, which refuses `add_fields` with the code `invalid_request` and saves nothing.
 

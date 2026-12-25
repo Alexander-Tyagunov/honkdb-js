@@ -211,18 +211,25 @@ function changesOf(operation, changes) {
   return { changes: copy };
 }
 
+const addsFields = ({ changes }) => changes.some((change) => change?.op === "add_fields");
+
 export function write(changes, { reason }, operation = "write") {
   const body = changesOf(operation, changes);
   if (reason !== undefined) body.reason = copyOf(operation, reason, 1);
   const data = writeCopy(operation, body);
   const more = { body: data, takesKey: true, ...ONCE };
-  return request(operation, "POST", "/v1/write", decode.decodeWrite, more);
+  const isAdding = addsFields(body);
+  const decodeAnswer = (answer) => decode.decodeWrite(answer, isAdding);
+  return request(operation, "POST", "/v1/write", decodeAnswer, more);
 }
 
 export function dryRun(changes) {
-  const body = writeCopy("dryRun", { ...changesOf("dryRun", changes), dry_run: true });
+  const copy = changesOf("dryRun", changes);
+  const body = writeCopy("dryRun", { ...copy, dry_run: true });
+  const isAdding = addsFields(copy);
+  const decodeAnswer = (answer) => decode.decodeDryRun(answer, isAdding);
   // It saves nothing, but it goes to the address for writes. Only a read is sent again.
-  return request("dryRun", "POST", "/v1/write", decode.decodeDryRun, { body, canRetry: false });
+  return request("dryRun", "POST", "/v1/write", decodeAnswer, { body, canRetry: false });
 }
 
 export function history({ collection, id, change, before, limit }) {

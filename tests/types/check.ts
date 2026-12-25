@@ -49,7 +49,7 @@ export async function good(): Promise<void> {
   same<typeof saved.addedFields, sdk.AddedField[] | null>(true);
   same<typeof saved.secondLinks, sdk.SecondLink[] | null>(true);
   const tried = await client.dryRun(changes);
-  same<typeof tried.addedFields, sdk.AddedField[]>(true);
+  same<typeof tried.addedFields, sdk.AddedField[] | null>(true);
   same<sdk.AddedField["visibleToRoles"], readonly string[] | boolean | null>(true);
   same<typeof tried.other, sdk.OtherMembers>(true);
   same<(typeof tried.records)[0]["after"], sdk.RecordValues | null>(true);

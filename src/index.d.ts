@@ -363,8 +363,8 @@ export interface WriteResult {
    */
   readonly replayed: boolean;
   /**
-   * The new fields. It is `null` when the server repeats an earlier answer, because it does not
-   * tell them again.
+   * The new fields. It is `null` when the server does not tell them, as when it repeats an earlier
+   * answer. `null` does not mean that there is no new field.
    */
   readonly addedFields: AddedField[] | null;
   /** Warnings about new links. It is `null` in the same case. */
@@ -389,8 +389,9 @@ export interface DryRunResult {
   /** The number of changed records that are not in `records`. */
   readonly more: number;
   readonly triggers: TriggerRun[];
-  readonly addedFields: AddedField[];
-  readonly secondLinks: SecondLink[];
+  /** The new fields, or `null` when the server does not tell them. */
+  readonly addedFields: AddedField[] | null;
+  readonly secondLinks: SecondLink[] | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
