@@ -102,9 +102,20 @@ export class AuthError extends LobsterError {
   static defaultCode = "not_allowed";
 }
 
-/** The server refused the request. Nothing was saved. */
+/**
+ * The server refused the request. With a code of the contract, nothing was saved. A later server
+ * can have a code that this package does not know, and the text of the error then says so.
+ */
 export class RequestError extends LobsterError {
   static defaultCode = "request_refused";
+}
+
+/**
+ * A role of the database would see or write a new field, so nothing was saved. A dry run shows
+ * which roles. A person decides if they may use the field.
+ */
+export class RolesCanUseError extends RequestError {
+  static defaultCode = "roles_can_use";
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   RequestAborted,
   RequestError,
   RequestTimeout,
+  RolesCanUseError,
   ServerError,
   UnknownOutcomeError,
 } from "./errors.js";
@@ -22,11 +23,23 @@ import { checkSignal, checkTime } from "./settings.js";
 import { follow } from "./wait.js";
 
 const MAX_WAIT = 10_000;
+// The codes of the contract that say that a write is not saved.
+const KNOWN = new Set(
+  (
+    "invalid_request invalid_query invalid_input invalid_value unknown_name unauthorized " +
+    "forbidden not_allowed not_found record_not_found method_not_allowed request_timeout " +
+    "id_exists not_unique broken_link backup_running no_backup_dir cursor_expired key_reused " +
+    "record_changed roles_can_use request_too_large wrong_host required check_failed " +
+    "query_too_large query_timeout result_too_large write_too_large rate_limited internal busy " +
+    "disk_full"
+  ).split(" "),
+);
 
-function refusal({ operation }, answer) {
+function refusal({ operation, changesData }, answer) {
   const { status } = answer;
   let { code, message } = readServerError(answer);
   let Kind = ServerError;
+  let detail = null;
   if (status < 400) {
     // Also the error for a redirect, which could take the token to another server.
     Kind = ProtocolError;
@@ -42,12 +55,22 @@ function refusal({ operation }, answer) {
     code ??= status === 429 ? "rate_limited" : null;
   } else if (status === 409 && code === "record_changed") {
     Kind = RecordChangedError;
+  } else if (status === 409 && code === "roles_can_use") {
+    Kind = RolesCanUseError;
+    detail =
+      "nothing was saved. Roles of the database would see or write a new field, and a person " +
+      "decides that";
   } else if (status < 500) {
     Kind = RequestError;
   } else if (status === 507) {
     code ??= "disk_full";
   }
-  return new Kind(code, { operation, status, requestId: requestIdOf(answer), server: message });
+  if (changesData && code !== null && !KNOWN.has(code)) {
+    // The text of the server can have data, so it does not go into the text of the error.
+    detail = "this client does not know the code. serverMessage() has the text of the server";
+  }
+  const requestId = requestIdOf(answer);
+  return new Kind(code, { operation, status, detail, requestId, server: message });
 }
 
 /**

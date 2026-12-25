@@ -383,9 +383,9 @@ test("a JSON number that can lose digits is an error in each answer", async (t) 
     ...["int", "link customers", "decimal", "money EUR"].flatMap((type) =>
       numbers.map((number) => [type, number]),
     ),
-    // A new type, or one that has no numbers in the contract.
-    ["percent", "0.10000000000000000001"],
+    // A type that has no numbers in the contract.
     ["string", large],
+    ["file", large],
     // An answer without the type of the field.
     [undefined, large],
   ];
@@ -437,6 +437,18 @@ test("the numbers in a json value are those of JavaScript", async (t) => {
   assert.deepEqual({ ...value }, { a: 2 ** 53, b: 0.1, c: "9007199254740993" });
 });
 
+test("a value of a new type is one of JSON", async (t) => {
+  const rows = [["#"], [{ constructor: [1, null] }], ["1.50"], [true]];
+  const text = JSON.stringify(result(rows, ["percent"])).replace('"#"', "0.10000000000000000001");
+  const client = clientFor(t, await falseServer(t, answer(Buffer.from(text))));
+  const found = await client.query("things");
+  assert.deepEqual(found.types, ["percent"]);
+  const [[number], [object], [amount], [flag]] = found.rows;
+  assert.deepEqual([number, amount, flag], [0.1, "1.50", true]);
+  assert.equal(Object.getPrototypeOf(object), null);
+  assert.deepEqual({ ...object }, { constructor: [1, null] });
+});
+
 test("a wrong server cannot keep the pages of the history running", async (t) => {
   const page = answer({ changes: [{ change: 3 }], more: 0 });
   const client = clientFor(t, await falseServer(t, page));
@@ -467,6 +479,7 @@ test("only the reads of the contract are sent again", () => {
     uploadFile: requests.uploadFile("a", 1, "f", { name: "n", content }),
     downloadFile: requests.downloadFile("a", 1, "f"),
     describe: requests.describe(),
+    info: requests.info(),
     backup: requests.backup(),
     isUp: requests.isUp("health"),
   };

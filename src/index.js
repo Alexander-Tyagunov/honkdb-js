@@ -13,8 +13,9 @@ export {
   RequestAborted,
   RequestError,
   RequestTimeout,
+  RolesCanUseError,
   ServerError,
   ServerMessage,
   UnknownOutcomeError,
 } from "./errors.js";
-export { Param } from "./requests.js";
+export { NO_FILE, Param } from "./requests.js";

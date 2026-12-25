@@ -9,6 +9,7 @@ const MAX_FILE = 25 << 20;
 const MAX_ANSWER = 17 << 20;
 const MAX_ID = (1n << 63n) - 1n;
 const ID = /^(?:0|[1-9][0-9]{0,18})$/;
+const HASH = /^[0-9a-f]{64}$/;
 const NAME = /^[\p{L}\p{N}_]{1,255}$/u;
 const MEDIA_TYPE =
   /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:; ?charset=[A-Za-z0-9-]{1,40})?$/;
@@ -25,6 +26,8 @@ function request(operation, method, path, decodeAnswer, more = {}) {
     body: null,
     contentType: "application/json",
     fileName: null,
+    // The hash of the file that the field must have now.
+    expectedFile: null,
     changesData: false,
     hasToken: true,
     canRetry: true,
@@ -40,15 +43,19 @@ function request(operation, method, path, decodeAnswer, more = {}) {
 
 /** Returns the names and the values of the headers in one list, as node:http takes them. */
 export function headersOf(sent, authority, secret, check, more) {
-  const { body, contentType, fileName, hasToken } = sent;
+  const { body, contentType, fileName, expectedFile, hasToken } = sent;
   const headers = ["Host", authority, "User-Agent", "lobsterdb-javascript"];
   headers.push("Accept-Encoding", "identity", "Lobster-Request-Check", check);
   if (body) headers.push("Content-Type", contentType, "Content-Length", String(body.length));
   if (fileName !== null) headers.push("Lobster-File-Name", fileName);
+  if (expectedFile !== null) headers.push("Lobster-File-Expected", expectedFile);
   if (hasToken) headers.push("Authorization", secret());
   headers.push(...more);
   return headers;
 }
+
+/** For `expected` of an upload: the field must have no file. */
+export const NO_FILE = Symbol("NO_FILE");
 
 const ONCE = { changesData: true, canRetry: false };
 
@@ -164,6 +171,21 @@ function hasWrongExpected(change) {
   return JSON.isRawJSON(expected) || !Object.keys(expected).length;
 }
 
+/** Looks at `add_fields`. A program that lost a value must not get records without one. */
+function problemOfFields(change) {
+  if (change?.op !== "add_fields") return null;
+  const { fields, fill } = change;
+  if (Array.isArray(fields) && !fields.length) return "fields must have at least one field";
+  if (!("fill" in change)) return null;
+  const isObject = fill !== null && typeof fill === "object" && !Array.isArray(fill);
+  const values = isObject && !JSON.isRawJSON(fill) ? Object.values(fill) : [];
+  if (values.length && !values.includes(null)) return null;
+  return (
+    "fill must be an object with at least one field, and no value can be null. To fill nothing, " +
+    "leave fill out"
+  );
+}
+
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
   const copy = copyOf(operation, changes, 1, "expected");
@@ -175,6 +197,10 @@ function changesOf(operation, changes) {
         "that compares nothing, leave expected out",
     );
   }
+  copy.forEach((change, at) => {
+    const problem = problemOfFields(change);
+    if (problem) refuse(operation, `in change ${at + 1}, ${problem}`);
+  });
   if (copy.some(hasWrongId)) {
     refuse(
       operation,
@@ -248,11 +274,13 @@ function checkFile(size) {
   }
 }
 
+/** `isCompared` tells if the caller gave `expected`, also when its value got lost. */
 export function uploadFile(
   collection,
   id,
   field,
-  { name, content, mediaType = UNKNOWN_TYPE },
+  { name, content, mediaType = UNKNOWN_TYPE, expected },
+  isCompared = expected !== undefined,
 ) {
   // A copy, because the caller can change the bytes while they are sent.
   const body = bytesOf(content);
@@ -269,11 +297,22 @@ export function uploadFile(
         "only points and spaces",
     );
   }
-  const path = filePath("uploadFile", { collection, id, field });
+  const hasHash = typeof expected === "string" && HASH.test(expected);
+  if (isCompared && !hasHash && expected !== NO_FILE) {
+    refuse(
+      "uploadFile",
+      "expected must be NO_FILE, or a SHA-256 with 64 of the characters 0-9 and a-f. For an " +
+        "upload that compares nothing, leave expected out",
+    );
+  }
+  let path = filePath("uploadFile", { collection, id, field });
+  // The hash is as private as the file, and a proxy writes addresses to its log.
+  if (isCompared) path += hasHash ? "&expected=sha256" : "&expected=null";
   return request("uploadFile", "PUT", path, decode.decodeUpload, {
     body,
     contentType: mediaType,
     fileName,
+    expectedFile: hasHash ? expected : null,
     isFile: true,
     ...ONCE,
   });
@@ -292,6 +331,10 @@ export function describe() {
 /** Asks for how many milliseconds the server knows a key. It is a part of a write. */
 export function keyTime(operation) {
   return request(operation, "GET", "/v1/info", decode.decodeKeyTime);
+}
+
+export function info() {
+  return request("info", "GET", "/v1/info", decode.decodeInfo);
 }
 
 export function backup() {

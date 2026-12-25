@@ -39,12 +39,19 @@ export async function good(): Promise<void> {
     { op: "undo", change: 3 },
     { op: "create_collection", collection: "a", fields: [{ name: "n", type: "int" }] },
     { op: "remove_history" },
+    { op: "add_fields", collection: "a", fields: [{ name: "m", type: "string", unique: true }] },
+    { op: "add_fields", collection: "a", fields: [], fill: { m: 1n }, roles_can_use: true },
   ];
   const saved = await client.write(changes, { reason: "x", timeout: 5, signal });
   same<typeof saved.insertedIds, (number | bigint | null)[]>(true);
   same<(typeof saved.defaults)[0]["id"], number | bigint>(true);
   same<typeof saved.change, number | null>(true);
+  same<typeof saved.addedFields, sdk.AddedField[] | null>(true);
+  same<typeof saved.secondLinks, sdk.SecondLink[] | null>(true);
   const tried = await client.dryRun(changes);
+  same<typeof tried.addedFields, sdk.AddedField[]>(true);
+  same<sdk.AddedField["visibleToRoles"], readonly string[] | boolean | null>(true);
+  same<typeof tried.other, sdk.OtherMembers>(true);
   same<(typeof tried.records)[0]["after"], sdk.RecordValues | null>(true);
   const page = await client.history({ collection: "products", id: 1, limit: 5 });
   same<typeof page.entries, sdk.HistoryEntry[]>(true);
@@ -54,6 +61,14 @@ export async function good(): Promise<void> {
   const file = { name: "a.txt", content: new Uint8Array(1), mediaType: "text/plain" };
   same<number | null, Awaited<ReturnType<typeof client.uploadFile>>>(true);
   await client.uploadFile("products", 1, "manual", file);
+  await client.uploadFile("products", 1, "manual", { ...file, expected: sdk.NO_FILE });
+  const old = await client.downloadFile("products", 1, "manual");
+  if (old.sha256 !== null) {
+    await client.uploadFile("products", 1, "manual", { ...file, expected: old.sha256 });
+  }
+  const info = await client.info({ timeout: 5 });
+  same<typeof info.schemaChanges, readonly string[]>(true);
+  same<typeof info.keySeconds, number | null>(true);
   const inMemory = await client.downloadFile("products", 1, "manual");
   same<typeof inMemory.content, Uint8Array>(true);
   const inFile = await client.downloadFile("products", 1, "manual", { to: "x", timeout: 1 });
@@ -85,6 +100,7 @@ export function errors(error: unknown): string | null {
     sdk.RequestAborted,
     sdk.RequestError,
     sdk.RequestTimeout,
+    sdk.RolesCanUseError,
     sdk.ServerError,
   ];
   return String(kinds.length);
@@ -93,6 +109,8 @@ export function errors(error: unknown): string | null {
 /** Each kind stays a kind of its own, so that one `instanceof` does not hide the next one. */
 export function kindOf(error: sdk.LobsterError): string {
   if (error instanceof sdk.AuthError) return "auth";
+  if (error instanceof sdk.RolesCanUseError) return "ask a person";
+  if (error instanceof sdk.RequestError) return "refused";
   if (error instanceof sdk.BusyError) return `busy ${error.code}`;
   if (error instanceof sdk.RequestAborted) return `stopped ${error.code}`;
   if (error instanceof sdk.UnknownOutcomeError) return `open ${error.reason}`;
@@ -165,6 +183,24 @@ export async function bad(): Promise<void> {
   await client.uploadFile("products", 1, "manual", { content: new Uint8Array(1) });
   // @ts-expect-error The content is bytes.
   await client.uploadFile("products", 1, "manual", { name: "a", content: "text" });
+  const name = "a";
+  const content = new Uint8Array(1);
+  // @ts-expect-error A hash that is missing is not an upload that compares nothing.
+  await client.uploadFile("products", 1, "manual", { name, content, expected: undefined });
+  // @ts-expect-error A field without a file is NO_FILE.
+  await client.uploadFile("products", 1, "manual", { name, content, expected: null });
+  const { sha256 } = await client.downloadFile("products", 1, "manual");
+  // @ts-expect-error An older server sends no hash.
+  await client.uploadFile("products", 1, "manual", { name, content, expected: sha256 });
+  const fields = [{ name: "m", type: "int" }];
+  // @ts-expect-error A new field needs a type.
+  await client.write([{ op: "add_fields", collection: "a", fields: [{ name: "m" }] }]);
+  // @ts-expect-error The value for the records must not be null.
+  await client.write([{ op: "add_fields", collection: "a", fields, fill: { m: null } }]);
+  // @ts-expect-error The answer of a person is true or false.
+  await client.write([{ op: "add_fields", collection: "a", fields, roles_can_use: null }]);
+  // @ts-expect-error There is no such member.
+  await client.write([{ op: "add_fields", collection: "a", fields, required: false }]);
   const { rows, columns } = await client.query("products");
   // @ts-expect-error A value of an answer has no known type.
   const text: string = rows[0]![0];

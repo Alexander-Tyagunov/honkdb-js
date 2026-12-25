@@ -144,9 +144,11 @@ export class Client {
   }
 
   uploadFile(collection, id, field, options) {
-    const names = ["name", "content", "mediaType"];
+    const names = ["name", "content", "mediaType", "expected"];
+    // `undefined` is here a value that got lost, and not an upload that compares nothing.
+    const isCompared = "expected" in Object(options);
     return this.#start("uploadFile", options, names, (more) =>
-      requests.uploadFile(collection, id, field, more),
+      requests.uploadFile(collection, id, field, more, isCompared),
     );
   }
 
@@ -180,6 +182,10 @@ export class Client {
       await file.close().catch(() => {});
       if (!isDone) await unlink(to).catch(() => {});
     }
+  }
+
+  info(options) {
+    return this.#start("info", options, [], requests.info);
   }
 
   backup(options) {
