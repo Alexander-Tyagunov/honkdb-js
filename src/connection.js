@@ -4,7 +4,13 @@ import { Agent, request as startRequest } from "node:http";
 import { isIP, connect as connectPlain } from "node:net";
 import { connect as connectTls } from "node:tls";
 
-import { ConfigError, ConnectionFailed, LobsterError, ProtocolError } from "./errors.js";
+import {
+  ConfigError,
+  ConnectionFailed,
+  LobsterError,
+  ProtocolError,
+  tooLarge,
+} from "./errors.js";
 import { waitFor } from "./wait.js";
 
 // The server closes an idle connection after 10 s.
@@ -209,7 +215,7 @@ function checkHead(answer, response) {
       ? /^[0-9]{1,15}$/.test(length ?? "")
       : length === undefined && coding.toLowerCase() === "chunked";
   if (!isClear) throw wrong("the length of the answer is not clear");
-  if (Number(length) > answer.maxBody) throw wrong("the answer is too large");
+  if (Number(length) > answer.maxBody) throw answer.tooLarge();
 }
 
 /** Is the head one that LobsterDB sends? After any other answer, the connection closes. */
@@ -237,8 +243,9 @@ export class Answer {
   #size = 0;
 
   /** `check` is the random value of the request. The answer must have the same one. */
-  constructor(maxBody, maxValues, check) {
+  constructor(maxBody, maxValues, check, isFile = false) {
     this.maxBody = maxBody;
+    this.isFile = isFile;
     this.maxValues = maxValues;
     this.check = check;
   }
@@ -247,9 +254,15 @@ export class Answer {
     return this.#body.subarray(0, this.#size);
   }
 
+  tooLarge() {
+    // A file cannot come in parts, so nothing helps there.
+    const advice = this.isFile ? "" : "Ask for fewer rows, fields or entries";
+    return tooLarge("bytes", this.maxBody, advice);
+  }
+
   add(part) {
     const size = this.#size + part.length;
-    if (size > this.maxBody) throw wrong("the answer is too large");
+    if (size > this.maxBody) throw this.tooLarge();
     if (size > this.#body.length) {
       // One buffer that grows, because a list of very small parts needs far more memory.
       const room = Math.min(Math.max(size, this.#body.length * 2, 4096), this.maxBody);

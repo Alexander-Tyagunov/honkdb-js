@@ -11,3 +11,8 @@
 - Before each request, the client looks at two clocks of its computer. When one of them says that the time of the call
   is over, for example after the computer slept, it sends nothing and gives a `RequestTimeout`.
 - An error from the program's own signal object no longer replaces the result of a write or stops a call from ending.
+- An answer with too many values, lists and objects, or bytes for the client has the code `answer_too_large`, and the
+  text names the limit and what helps. Before, the code was `too_many_values` or `invalid_answer`. After a write, it is
+  the `reason` of the `UnknownOutcomeError`.
+- An answer can have 131 levels of lists and objects, which is the most that LobsterDB sends. Before, the client
+  refused an answer with a very deep value in a `json` field.

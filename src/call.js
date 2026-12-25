@@ -153,7 +153,8 @@ export class Call {
 
   // A new value for each attempt. Thus a late answer to the last one does not fit either.
   answer(check = randomBytes(16).toString("hex")) {
-    return new Answer(this.request.maxAnswer, this.#maxValues, check);
+    const { maxAnswer, isFile } = this.request;
+    return new Answer(maxAnswer, this.#maxValues, check, isFile);
   }
 
   /**

@@ -45,7 +45,9 @@ test("the counts agree with a full parse, also for broken JSON", () => {
     const [commas, containers] = count(JSON.parse(data.toString()));
     const most = pick([1, 4, 8, 40, commas, commas + 1, containers * 4]) || 1;
     const isLarge = commas >= most || containers > Math.max(Math.floor(most / 4), 1);
-    assert.equal(problemOf(data, most), isLarge ? "too_many_values" : null, data.toString());
+    const found = problemOf(data, most);
+    assert.equal(found === "values" || found === "containers", isLarge, data.toString());
+    if (!isLarge) assert.equal(found, null, data.toString());
     // A cut or changed text gives an error of this package, or the value of the parser.
     const broken = Buffer.from(data.subarray(0, next(data.length + 1)));
     if (broken.length && next(2)) broken[next(broken.length)] = pick([...Buffer.from('"\\[]{},:')]);
@@ -58,21 +60,21 @@ test("the counts agree with a full parse, also for broken JSON", () => {
 test("the depth has a limit", () => {
   const nested = (depth) => Buffer.from("[".repeat(depth) + "]".repeat(depth));
   assert.equal(problemOf(nested(MAX_DEPTH), MAX_VALUES), null);
-  assert.equal(problemOf(nested(MAX_DEPTH + 1), MAX_VALUES), "invalid_answer");
+  assert.equal(problemOf(nested(MAX_DEPTH + 1), MAX_VALUES), "depth");
 });
 
 test("the number of values has a limit", () => {
   // The list around them also counts.
   const lists = MAX_VALUES / 4 - 1;
   const kinds = [
-    ["0", MAX_VALUES],
-    ["[]", lists],
-    ["{}", lists],
+    ["0", MAX_VALUES, /values .*limit 2,000,000.*maxValues/],
+    ["[]", lists, /lists and objects .*limit 500,000.*maxValues/],
+    ["{}", lists, /lists and objects .*limit 500,000.*maxValues/],
   ];
-  for (const [one, most] of kinds) {
+  for (const [one, most, message] of kinds) {
     const list = (size) => Buffer.from(`[${Array(size).fill(one).join()}]`);
     assert.equal(readJson(list(most), MAX_VALUES).length, most);
-    const expected = { code: "too_many_values", message: /2000000 values.*maxRows.*maxValues/s };
+    const expected = { code: "answer_too_large", message };
     assert.throws(() => readJson(list(most + 1), MAX_VALUES), expected);
     assert.equal(readJson(list(most + 1), MAX_VALUES + 4).length, most + 1);
   }
