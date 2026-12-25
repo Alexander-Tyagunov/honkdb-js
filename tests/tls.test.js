@@ -5,8 +5,9 @@ import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { connect, createServer } from "node:tls";
+import { connect, createServer, TLSSocket } from "node:tls";
 
+import { clocks } from "../src/clocks.js";
 import * as sdk from "../src/index.js";
 import { outputOf, PACKAGE } from "./programs.js";
 import {
@@ -160,5 +161,46 @@ test("TLS", async (t) => {
     const server = await falseServer(t, OK, { tls: tlsOf("good") });
     const wrong = clientFor(t, server.url.replace("https:", "http:"), options);
     await fails(sdk.LobsterError, () => wrong.query("things"));
+  });
+
+  await t.test("a repeat looks at the clocks after the handshake", async (t) => {
+    const info = answer({ name: "lobsterdb", idempotency: { seconds: 3600 } });
+    const saved = answer({ committed: true, inserted_ids: [], change: 2 });
+    const { now } = clocks;
+    const { emit } = TLSSocket.prototype;
+    for (const clock of [null, "wall", "steady"]) {
+      let opened = 0;
+      let writes = 0;
+      const server = await falseServer(
+        t,
+        (request) => {
+          if (request.startsWith("GET /v1/info ")) return info;
+          writes += 1;
+          return writes === 1 ? null : saved;
+        },
+        { tls: tlsOf("good") },
+      );
+      const sockets = t.mock.method(TLSSocket.prototype, "emit", function (name, ...values) {
+        const found = emit.call(this, name, ...values);
+        // Only a client has this event. The client of the package has looked at it now.
+        if (name === "secureConnect") opened += 1;
+        return found;
+      });
+      const times = t.mock.method(clocks, "now", () => {
+        const here = now();
+        // The third connection is the one of the repeat. The key is good for much longer.
+        if (clock && opened === 3) here[clock] += 61_000;
+        return here;
+      });
+      const client = clientFor(t, server, { ca, writeKeys: true, timeout: 60_000 });
+      if (clock) {
+        await fails(sdk.UnknownOutcomeError, () => client.write(WRITE), "unknown_outcome");
+      } else {
+        assert.equal((await client.write(WRITE)).change, 2);
+      }
+      times.mock.restore();
+      sockets.mock.restore();
+      assert.deepEqual([opened, writes], [3, clock ? 1 : 2], clock);
+    }
   });
 });

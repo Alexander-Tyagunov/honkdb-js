@@ -28,6 +28,8 @@ function request(operation, method, path, decodeAnswer, more = {}) {
     changesData: false,
     hasToken: true,
     canRetry: true,
+    // The server can know the write again by a key.
+    takesKey: false,
     // A look at the server. It must show a stopped or a busy server at once.
     isLook: false,
     isFile: false,
@@ -37,12 +39,14 @@ function request(operation, method, path, decodeAnswer, more = {}) {
 }
 
 /** Returns the names and the values of the headers in one list, as node:http takes them. */
-export function headersOf({ body, contentType, fileName, hasToken }, authority, secret, check) {
+export function headersOf(sent, authority, secret, check, more) {
+  const { body, contentType, fileName, hasToken } = sent;
   const headers = ["Host", authority, "User-Agent", "lobsterdb-javascript"];
   headers.push("Accept-Encoding", "identity", "Lobster-Request-Check", check);
   if (body) headers.push("Content-Type", contentType, "Content-Length", String(body.length));
   if (fileName !== null) headers.push("Lobster-File-Name", fileName);
   if (hasToken) headers.push("Authorization", secret());
+  headers.push(...more);
   return headers;
 }
 
@@ -152,9 +156,25 @@ function hasWrongId(change) {
   return id !== undefined && id !== null && !isId(JSON.isRawJSON(id) ? id.rawJSON : id);
 }
 
+/** Is there an `expected` without a field? Without the member, a write compares nothing. */
+function hasWrongExpected(change) {
+  if (change === null || typeof change !== "object" || !("expected" in change)) return false;
+  const { expected } = change;
+  if (expected === null || typeof expected !== "object" || Array.isArray(expected)) return true;
+  return JSON.isRawJSON(expected) || !Object.keys(expected).length;
+}
+
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
-  const copy = copyOf(operation, changes, 1);
+  const copy = copyOf(operation, changes, 1, "expected");
+  const wrong = copy.findIndex(hasWrongExpected);
+  if (wrong >= 0) {
+    refuse(
+      operation,
+      `expected in change ${wrong + 1} must be an object with at least one field. For a write ` +
+        "that compares nothing, leave expected out",
+    );
+  }
   if (copy.some(hasWrongId)) {
     refuse(
       operation,
@@ -169,7 +189,8 @@ export function write(changes, { reason }, operation = "write") {
   const body = changesOf(operation, changes);
   if (reason !== undefined) body.reason = copyOf(operation, reason, 1);
   const data = writeCopy(operation, body);
-  return request(operation, "POST", "/v1/write", decode.decodeWrite, { body: data, ...ONCE });
+  const more = { body: data, takesKey: true, ...ONCE };
+  return request(operation, "POST", "/v1/write", decode.decodeWrite, more);
 }
 
 export function dryRun(changes) {
@@ -266,6 +287,11 @@ export function downloadFile(collection, id, field) {
 
 export function describe() {
   return request("describe", "GET", "/v1/describe", decode.decodeText);
+}
+
+/** Asks for how many milliseconds the server knows a key. It is a part of a write. */
+export function keyTime(operation) {
+  return request(operation, "GET", "/v1/info", decode.decodeKeyTime);
 }
 
 export function backup() {

@@ -136,6 +136,13 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "insert", collection: "products", record: { name: () => 1 } }]);
   const expected = { status: "sent" };
   await client.write([{ op: "delete", collection: "bills", id: 1, expected }]);
+  await client.write([{ op: "delete", collection: "bills", id: 1, expected: { status: null } }]);
+  // @ts-expect-error The old values must not be null.
+  await client.write([{ op: "delete", collection: "bills", id: 1, expected: null }]);
+  // @ts-expect-error The old values must not be a list.
+  await client.dryRun([{ op: "delete", collection: "bills", id: 1, expected: [expected] }]);
+  // @ts-expect-error The old values must not be a text.
+  await client.write([{ op: "delete", collection: "bills", id: 1, expected: "sent" }]);
   const none: null | sdk.WriteResult = await client.edit("bills", 1, ["status"], () => null);
   await client.edit("bills", 1, ["status"], ({ status }) => ({ status: status ?? "paid" }));
   await client.edit<{ n: number }>("bills", 1, ["n"], ({ n }) => ({ n: n + 1 }), { reason: "x" });

@@ -34,24 +34,34 @@ export async function realServer(t, options = {}) {
     outputOf("lobster", ["token", "add", db, name, "--role", role, "--days", "1"]);
   const token = await addToken("admin", "admin");
   const more = tls ? ["--tls-cert", join(tls, "cert.pem"), "--tls-key", join(tls, "key.pem")] : [];
-  const child = start("lobster", ["serve", db, "--listen", listen, ...flags, ...more], {
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  t.after(async () => {
-    const end = new Promise((resolve) => child.once("exit", resolve));
-    if (child.kill()) await end;
-  });
-  const url = await new Promise((resolve, reject) => {
-    let log = "";
-    child.stderr.on("data", (part) => {
-      log += part;
-      const found = /(https?:\/\/[0-9.:[\]]+[0-9])\D/.exec(log);
-      if (found) resolve(found[1]);
+  let child;
+  const serve = (place) => {
+    child = start("lobster", ["serve", db, "--listen", place, ...flags, ...more], {
+      stdio: ["ignore", "ignore", "pipe"],
     });
-    child.once("exit", () => reject(new Error(log)));
-  });
+    return new Promise((resolve, reject) => {
+      let log = "";
+      child.stderr.on("data", (part) => {
+        log += part;
+        const found = /(https?:\/\/[0-9.:[\]]+[0-9])\D/.exec(log);
+        if (found) resolve(found[1]);
+      });
+      child.once("exit", () => reject(new Error(log)));
+    });
+  };
+  const stop = async (signal) => {
+    const end = new Promise((resolve) => child.once("exit", resolve));
+    if (child.kill(signal)) await end;
+  };
+  t.after(() => stop());
+  const url = await serve(listen);
   const port = Number(url.split(":").at(-1));
-  return { url, port, token, folder, addToken };
+  /** Ends the program without a warning, as a crash does, and starts it at its address. */
+  const restart = async () => {
+    await stop("SIGKILL");
+    await serve(`127.0.0.1:${port}`);
+  };
+  return { url, port, token, folder, addToken, restart };
 }
 
 /** Adds the header to the first answer in the bytes that is not an early one. */

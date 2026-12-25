@@ -4,6 +4,8 @@ import { ConfigError, ProtocolError } from "./errors.js";
 
 export const MAX_DEPTH = 128;
 export const MAX_REQUEST = 4 << 20;
+// The depth of a change in a request: the body is 0, and the list of the changes is 1.
+const CHANGE = 2;
 // A place in an answer that is not longer than this says if a value has the type json.
 const PLACE = 4;
 const [QUOTE, ESCAPE, COMMA, OPEN_LIST, CLOSE_LIST, OPEN_OBJECT, CLOSE_OBJECT] =
@@ -140,8 +142,11 @@ export function plainValue(value) {
   return plain;
 }
 
-/** Returns a copy with only values that JSON has, or throws. */
-function forJson(value, depth) {
+/**
+ * Returns a copy with only values that JSON has, or throws. `nullable` is the name of a member of a
+ * change. There, `undefined` becomes `null`, so that a later check can name the change.
+ */
+function forJson(value, depth, nullable) {
   switch (typeof value) {
     case "string":
       if (value.isWellFormed()) return value;
@@ -158,7 +163,9 @@ function forJson(value, depth) {
       // The text of a value of an answer. JavaScript makes it only from valid JSON.
       if (value === null || JSON.isRawJSON(value)) return value;
       if (depth > MAX_DEPTH) break;
-      if (Array.isArray(value)) return Array.from(value, (part) => forJson(part, depth + 1));
+      if (Array.isArray(value)) {
+        return Array.from(value, (part) => forJson(part, depth + 1, nullable));
+      }
       // An invalid date throws here.
       if (value instanceof Date) return Date.prototype.toISOString.call(value);
       const parent = Object.getPrototypeOf(value);
@@ -167,7 +174,9 @@ function forJson(value, depth) {
       const copy = Object.create(null);
       for (const name of Object.keys(value)) {
         if (!name.isWellFormed()) throw new TypeError();
-        copy[name] = forJson(value[name], depth + 1);
+        const part = value[name];
+        const isNull = part === undefined && name === nullable && depth === CHANGE;
+        copy[name] = isNull ? null : forJson(part, depth + 1, nullable);
       }
       return copy;
     }
@@ -179,10 +188,10 @@ function forJson(value, depth) {
  * Copies a value of the caller, and reads each part of it one time. A getter could give another
  * value the second time, so the checks and the request must both use this copy.
  */
-export function copyOf(operation, value, depth = 0) {
+export function copyOf(operation, value, depth = 0, nullable = null) {
   let copy;
   try {
-    copy = forJson(value, depth);
+    copy = forJson(value, depth, nullable);
   } catch {
     // An error of a getter could show a value, so it goes away here.
   }

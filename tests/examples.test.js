@@ -30,6 +30,7 @@ const ROLES = {
   "query.js": "read",
   // Its test run needs a token that can write.
   "typed.ts": "write",
+  "write-keys.js": "write",
   "write-unknown.js": "write",
   "write.js": "write",
 };
@@ -162,4 +163,22 @@ test("a connection with a private authority", async (t) => {
     if (authority === "ca.pem") assert.equal(output, answerIn(GUIDE, "connection.js"), stderr);
     else assert.match(stderr, /^No answer: query: certificate_refused/);
   }
+});
+
+test("a write with a key", async (t) => {
+  const server = await realServer(t, { content: "demo" });
+  const folder = projectFor(t);
+  const variables = { LOBSTER_TOKEN: await server.addToken("writer", "write") };
+  const usual = await runExample(folder, "write-keys.js", server.url, variables);
+  assert.equal(usual.output, answerIn(GUIDE, "write-keys.js"), usual.stderr);
+  let writes = 0;
+  const between = await falseServer(t, async (request) => {
+    const answer = await forward(server.port, request);
+    if (!request.startsWith("POST /v1/write ")) return answer;
+    writes += 1;
+    return writes === 1 ? null : answer;
+  });
+  const { output, stderr } = await runExample(folder, "write-keys.js", between.url, variables);
+  assert.equal(output, "saved, and the answer came again", stderr);
+  assert.equal(writes, 2);
 });
