@@ -62,7 +62,7 @@ Make one client for the program, and call `close()` at the end. `await using` cl
 | `timestamp` | `string` in UTC, such as `2026-12-24T04:33:42.5Z` | `Date` |
 | `appointment` | `string`, with the zone in brackets | `new Param("appointment", "2027-05-03T09:00:00[Europe/Paris]")` |
 | `file` | an object with `name`, `type` and `size` | not possible |
-| `json` | the value. A number above 2^53 in it loses digits | not possible |
+| `json` | the value. A whole number above 2^53, or a fraction with more than 15 digits, can lose digits | not possible |
 | null | `null` | `null` |
 
 - **A `number` is exact only up to 2^53 - 1.** The client refuses a larger whole number, so give a `bigint`. It returns
@@ -531,11 +531,15 @@ The types also need those of Node.js or of the DOM, for `AbortSignal`.
 | Time for a call, with its repetitions | 45,000 ms, or `timeout` |
 | Time for a call with a file, and for a backup | 150,000 ms, or `fileTimeout` |
 | Connections | 10, or `maxConnections` up to 256 |
-| Size of a request | 4 MiB |
+| Size of a request | 4 MiB, or 1 MiB when the server has less than 512 MiB of memory |
 | Size of a file | 25 MiB |
 | Size of an answer | 16 MiB |
 | Values in an answer | 2,000,000, or `maxValues` |
 | Lists and objects inside of each other, in an answer | 128 levels |
+
+The server also limits the work of one write. Its changes can read and write 128 MiB of records, and no new change
+starts after 30 s. With more work, or with a request that is too large for the server, you get a `RequestError` with the
+code `write_too_large` or `request_too_large`, and nothing is saved. Send fewer changes in one call then.
 
 Before each request, the client looks at two clocks of its computer. When one of them says that the time of the call is
 over, for example after the computer slept, it sends nothing. A clock that went back does not change the time of a call.
