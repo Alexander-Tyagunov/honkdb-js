@@ -290,8 +290,40 @@ function newFieldsOf(body, isExpected) {
   };
 }
 
+/** Returns the names, or `null` when the server did not tell if there are some. */
+const toldOf = (source, name) =>
+  Object.hasOwn(source, name) ? listOf(source, name, isText) : null;
+
+/** Returns a text for a person, or `null`. */
+const adviceOf = (body, name) => (Object.hasOwn(body, name) ? field(body, name, isText) : null);
+
+/** Reads the new names, or returns `null` when the server should have sent them. */
+function renamedOf(body, isExpected) {
+  if (!isExpected && !Object.hasOwn(body, "renamed")) return null;
+  const names = ["collection", "field", "to", "rules_changed", "links_changed"];
+  const lists = ["rules", "roles_not_changed"];
+  return listOf(body, "renamed", isObject, []).map((source) => {
+    const line = {
+      collection: field(source, "collection", isText),
+      field: field(source, "field", (value) => value === null || isText(value)),
+      to: field(source, "to", isText),
+      rulesChanged: field(source, "rules_changed", isCount),
+      linksChanged: field(source, "links_changed", isCount),
+      rules: toldOf(source, lists[0]),
+      rolesNotChanged: toldOf(source, lists[1]),
+      other: others(source, ...names, ...lists),
+    };
+    return hide(line, "other");
+  });
+}
+
+const isRename = (sent) => sent.has("rename_field") || sent.has("rename_collection");
+
 // The members that a write and a dry run have.
-const BOTH = ["committed", "types", "triggers", "added_fields", "second_links"];
+const BOTH = "committed types triggers added_fields second_links renamed schema_kept".split(" ");
+const ONLY_WRITE = ["inserted_ids", "change", "defaults", "defaults_complete", "note"];
+const ONLY_DRY_RUN =
+  "dry_run records more roles_changed outside older_versions reuse_risk".split(" ");
 
 /** Reads for how many milliseconds the server knows the key of a write, or `null`. */
 export function decodeKeyTime(answer) {
@@ -320,7 +352,7 @@ function keySecondsOf({ idempotency = null }) {
   return seconds;
 }
 
-export function decodeWrite(answer, addsFields = false) {
+export function decodeWrite(answer, sent = new Set()) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
@@ -336,13 +368,18 @@ export function decodeWrite(answer, addsFields = false) {
     triggers: triggersOf(body),
     replayed: isReplayed,
     // A repeated answer does not have them, also when the write added a field.
-    ...newFieldsOf(body, !isReplayed && !addsFields),
-    other: others(body, ...BOTH, "inserted_ids", "change", "defaults", "defaults_complete"),
+    ...newFieldsOf(body, !isReplayed && !sent.has("add_fields")),
+    renamed: renamedOf(body, !isReplayed && !isRename(sent)),
+    schemaKept: isReplayed
+      ? maybe(body, "schema_kept", isFlag)
+      : field(body, "schema_kept", isFlag, false),
+    note: adviceOf(body, "note"),
+    other: others(body, ...BOTH, ...ONLY_WRITE),
   };
-  return hide(written, "defaults", "triggers", "other");
+  return hide(written, "defaults", "triggers", "note", "other");
 }
 
-export function decodeDryRun(answer, addsFields = false) {
+export function decodeDryRun(answer, sent = new Set()) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "dry_run", (value) => value === true);
   field(body, "committed", (value) => value === false);
@@ -352,10 +389,16 @@ export function decodeDryRun(answer, addsFields = false) {
     records: typed(listOf(body, "records", isObject), types),
     more: field(body, "more", isCount),
     triggers: triggersOf(body),
-    ...newFieldsOf(body, !addsFields),
-    other: others(body, ...BOTH, "dry_run", "records", "more"),
+    ...newFieldsOf(body, !sent.has("add_fields")),
+    renamed: renamedOf(body, !isRename(sent)),
+    schemaKept: field(body, "schema_kept", isFlag, false),
+    rolesChanged: toldOf(body, "roles_changed"),
+    outside: adviceOf(body, "outside"),
+    olderVersions: adviceOf(body, "older_versions"),
+    reuseRisk: adviceOf(body, "reuse_risk"),
+    other: others(body, ...BOTH, ...ONLY_DRY_RUN),
   };
-  return hide(tried, "records", "triggers", "other");
+  return hide(tried, "records", "triggers", "outside", "olderVersions", "reuseRisk", "other");
 }
 
 export function decodeHistory(answer, collection) {

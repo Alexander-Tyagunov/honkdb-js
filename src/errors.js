@@ -132,6 +132,15 @@ export class BusyError extends LobsterError {
   static defaultCode = "busy";
 }
 
+/**
+ * The write is saved, but the server cannot show its answer. Do not send it again. An earlier try
+ * of this call saved it. Since then, the token lost a right that the answer needs. It is no
+ * `RequestError` and no `UnknownOutcomeError`.
+ */
+export class SavedAnswerUnavailableError extends LobsterError {
+  static defaultCode = "saved_answer_unavailable";
+}
+
 /** The server could not complete the request. */
 export class ServerError extends LobsterError {
   static defaultCode = "internal";

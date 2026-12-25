@@ -147,6 +147,31 @@ export interface AddFieldsChange {
    * The client never adds this member.
    */
   readonly roles_can_use?: boolean;
+  /** See {@link RenameFieldChange}. */
+  readonly reuse_names?: readonly string[];
+}
+
+/** Gives a field another name. Use {@link Client.dryRun} first, and show its texts to a person. */
+export interface RenameFieldChange {
+  readonly op: "rename_field";
+  readonly collection: string;
+  readonly field: string;
+  readonly to: string;
+  /**
+   * The answer of a person: these old names may have another meaning now. A program that still uses
+   * one of them would then read and write other data. The client never adds this member,
+   * and refuses an empty list.
+   */
+  readonly reuse_names?: readonly string[];
+}
+
+/** Gives a collection another name. Use {@link Client.dryRun} first. */
+export interface RenameCollectionChange {
+  readonly op: "rename_collection";
+  readonly collection: string;
+  readonly to: string;
+  /** See {@link RenameFieldChange}. */
+  readonly reuse_names?: readonly string[];
 }
 
 /** An operation of the server on the schema or the history. The server checks its members. */
@@ -177,6 +202,8 @@ export type Change =
   | DeleteChange
   | UndoChange
   | AddFieldsChange
+  | RenameFieldChange
+  | RenameCollectionChange
   | SchemaChange;
 
 /** The settings of a client. All times are in milliseconds. */
@@ -339,6 +366,31 @@ export interface SecondLink {
   readonly other: OtherMembers;
 }
 
+/** A field or a collection that has another name now. */
+export interface Renamed {
+  /** The name of the collection, or its old name when the collection itself has a new one. */
+  readonly collection: string;
+  /** The old name of the field, or `null` for a collection. */
+  readonly field: string | null;
+  readonly to: string;
+  /** The number of saved rules and unique groups that got a new text. */
+  readonly rulesChanged: number;
+  /** The number of link fields that have the new name of their target. */
+  readonly linksChanged: number;
+  /**
+   * The names of these rules and groups. Only a token with the role `admin` gets them. `null` means
+   * "not told".
+   */
+  readonly rules: readonly string[] | null;
+  /**
+   * The roles that keep their old text, because their rule does not work. `null` means that there
+   * are none, or that the server did not tell them.
+   */
+  readonly rolesNotChanged: readonly string[] | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
 /** The answer to a write that is on the disk of the server. */
 export interface WriteResult {
   /**
@@ -369,6 +421,19 @@ export interface WriteResult {
   readonly addedFields: AddedField[] | null;
   /** Warnings about new links. It is `null` in the same case. */
   readonly secondLinks: SecondLink[] | null;
+  /** The new names, in the order of the changes. It is `null` in the same case. */
+  readonly renamed: Renamed[] | null;
+  /**
+   * `true` after an undo of a change that also changed the schema: the records have their earlier
+   * values, and for example a new field stays. `null` when the server repeats an earlier answer,
+   * which does not tell it.
+   */
+  readonly schemaKept: boolean | null;
+  /**
+   * After `purge` or `remove_history`: a text with the next steps for the person who erases data,
+   * because copies of the database still have it. Show it to them.
+   */
+  readonly note: string | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -392,6 +457,21 @@ export interface DryRunResult {
   /** The new fields, or `null` when the server does not tell them. */
   readonly addedFields: AddedField[] | null;
   readonly secondLinks: SecondLink[] | null;
+  /** The new names, or `null` when the server does not tell them. */
+  readonly renamed: Renamed[] | null;
+  /** `true` for an undo that leaves the schema as it is, for example with a new field. */
+  readonly schemaKept: boolean;
+  /**
+   * The roles that could show something else after this change. `null` means that there are none,
+   * or that the server did not tell them. Only a token with the role `admin` gets them.
+   */
+  readonly rolesChanged: readonly string[] | null;
+  /** A text for a person: what keeps the old name after a rename, such as other programs. */
+  readonly outside: string | null;
+  /** A text for a person: older versions of LobsterDB cannot open the database after this. */
+  readonly olderVersions: string | null;
+  /** A text for a person: the risk of `reuse_names`. */
+  readonly reuseRisk: string | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -408,6 +488,8 @@ export interface HistoryEntry {
   readonly records?: number;
   /** `true` when the change also changed the schema. */
   readonly schema?: boolean;
+  /** The new names in the change, as texts. Only a token with the role `admin` gets them. */
+  readonly renamed?: readonly string[];
   readonly collection?: string;
   readonly id?: Int;
   /** `"purged"` when somebody removed the values. */
@@ -450,8 +532,8 @@ export interface BackupResult {
 export interface ServerInfo {
   readonly version: string;
   /**
-   * The operations that change the fields of a collection, such as `add_fields`. It is empty for a
-   * server without them.
+   * The operations that change the fields or the name of a collection, such as `add_fields` and
+   * `rename_field`. It is empty for a server without them.
    */
   readonly schemaChanges: readonly string[];
   /** For how many seconds the server knows the key of a write, or `null` without keys. */
@@ -629,6 +711,13 @@ export class RecordChangedError extends LobsterError {
 /** The server is busy, or the token sent too many requests. Nothing was saved. */
 export class BusyError extends LobsterError {
   readonly name: "BusyError";
+}
+/**
+ * The write is saved, but the server cannot show its answer. Do not send it again. It comes only
+ * with `writeKeys`, and it is no {@link RequestError} and no {@link UnknownOutcomeError}.
+ */
+export class SavedAnswerUnavailableError extends LobsterError {
+  readonly name: "SavedAnswerUnavailableError";
 }
 /** The server could not complete the request. */
 export class ServerError extends LobsterError {

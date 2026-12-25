@@ -2,9 +2,16 @@
 
 import { randomBytes } from "node:crypto";
 
-import { Call } from "./call.js";
+import { Call, SAVED } from "./call.js";
 import { clocks, isOver } from "./clocks.js";
-import { ConfigError, ConnectionFailed, ProtocolError, RequestAborted } from "./errors.js";
+import { readServerError, requestIdOf } from "./decode.js";
+import {
+  ConfigError,
+  ConnectionFailed,
+  ProtocolError,
+  RequestAborted,
+  SavedAnswerUnavailableError,
+} from "./errors.js";
 import * as requests from "./requests.js";
 
 const MAX_TRIES = 3;
@@ -104,9 +111,25 @@ export class KeyedWrite extends Call {
   }
 
   finish(answer) {
-    // An error of a later try says nothing about the first one.
+    this.#checkSaved(answer);
+    // Any other error of a later try says nothing about the first one.
     if (this.#lost && answer.status !== 200) throw this.#lost;
     return super.finish(answer);
+  }
+
+  /** Does the server say that an earlier try saved the write? It knows it only by the key. */
+  #checkSaved(answer) {
+    const { status, headers } = answer;
+    if (!this.#key || status !== 409 || !headers.has("lobster-api-version")) return;
+    const { code, message } = readServerError(answer);
+    if (code !== SAVED) return;
+    throw new SavedAnswerUnavailableError(null, {
+      operation: this.request.operation,
+      status,
+      detail: "the write is saved, but its answer cannot be shown. Do not send it again",
+      requestId: requestIdOf(answer),
+      server: message,
+    });
   }
 
   failed(source) {

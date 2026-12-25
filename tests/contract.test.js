@@ -466,7 +466,9 @@ test("the client knows each code of the contract", () => {
   assert.ok(codes.length > 30);
   assert.deepEqual([...NOT_SAVED, ...OPEN].sort(), [...new Set(codes)].sort());
   // The contract promises for all others that nothing was saved.
-  assert.deepEqual(codes.filter((code) => !NOT_SAVED.has(code)), ["internal"]);
+  const others = [...new Set(codes)].filter((code) => !NOT_SAVED.has(code));
+  // After the second one, the write is saved, so it must never come into the list.
+  assert.deepEqual(others.sort(), ["internal", "saved_answer_unavailable"]);
 });
 
 test("only the reads of the contract are sent again", () => {

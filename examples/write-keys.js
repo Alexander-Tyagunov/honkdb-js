@@ -1,4 +1,4 @@
-import { Client, UnknownOutcomeError } from "lobsterdb";
+import { Client, SavedAnswerUnavailableError, UnknownOutcomeError } from "lobsterdb";
 
 const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
 const options = { writeKeys: true };
@@ -7,8 +7,13 @@ try {
   const saved = await db.write(changes);
   console.log(saved.replayed ? "saved, and the answer came again" : "saved");
 } catch (error) {
-  if (!(error instanceof UnknownOutcomeError)) throw error;
-  console.log("Saved or not: look before you send it again");
+  if (error instanceof SavedAnswerUnavailableError) {
+    console.log("Saved, but without an answer: do not send it again");
+  } else if (error instanceof UnknownOutcomeError) {
+    console.log("Saved or not: look before you send it again");
+  } else {
+    throw error;
+  }
 } finally {
   await db.close();
 }
