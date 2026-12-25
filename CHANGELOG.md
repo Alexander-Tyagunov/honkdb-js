@@ -27,5 +27,5 @@
 - `info` returns the version of the server and what it can do.
 - The results have the members of an answer that the client does not read in `other`.
 - A number of a type that the client does not know is a value, as in a `json` field. Before, it was a `ProtocolError`.
-- After a write, an error with a code that the client does not know is an `UnknownOutcomeError`, with the code in
-  `reason`.
+- After `write`, `edit`, `uploadFile` or `backup`, an error with a code that the client does not know is an
+  `UnknownOutcomeError`, with the code in `reason`.

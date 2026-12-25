@@ -536,10 +536,10 @@ did you mean 'price'?
 
 - The text of an error has the operation, the code and the status. It has no value of the server, no address and no
   token. `error.code` is for programs, and `error.requestId` finds the request in the log of the server.
-- A later server can answer a write with a code that the client does not know. That is an `UnknownOutcomeError`, because
-  the client cannot tell if the write is saved. `error.reason` has the code, and the client does not send the write
-  again. Look at the data, and read `error.serverMessage()`, before you send it again. A read or a dry run saves
-  nothing, so such a code is there a `RequestError`, or the class of its status.
+- A later server can answer with a code that the client does not know. After `write`, `edit`, `uploadFile` or `backup`,
+  that is an `UnknownOutcomeError`, because the client cannot tell if something is saved. `error.reason` has the code,
+  and the client does not send the request again. Look at the data, and read `error.serverMessage()`, before you send it
+  again. A read or a dry run saves nothing, so such a code is there a `RequestError`, or the class of its status.
 - **`error.serverMessage()` can have data.** Do not write it to a log, and do not show it to other people.
 
 ### What a log or another tool can see
