@@ -22,12 +22,14 @@ const README = readFileSync(join(PACKAGE, "README.md"), "utf8");
 const GUIDE = readFileSync(join(PACKAGE, "docs/guide.md"), "utf8");
 // Only these files run. The value is the role of the token that each one needs.
 const ROLES = {
+  "add-fields.js": "write",
   "connection.js": "read",
   "create-collection.js": "write",
   "edit.js": "write",
   "errors.js": "read",
   "files.js": "write",
   "query.js": "read",
+  "replace-file.js": "write",
   // Its test run needs a token that can write.
   "typed.ts": "write",
   "write-keys.js": "write",
@@ -112,7 +114,8 @@ test("the answers are those of the guide", async (t) => {
   };
   const start = (name, role = ROLES[name]) =>
     runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] });
-  for (const name of ["query.js", "errors.js", "typed.ts", "edit.js", "write.js"]) {
+  const reads = ["query.js", "errors.js", "typed.ts"];
+  for (const name of [...reads, "edit.js", "write.js", "add-fields.js"]) {
     const { output, stderr } = await start(name);
     assert.equal(output, answerIn(GUIDE, name), stderr);
   }
@@ -122,6 +125,8 @@ test("the answers are those of the guide", async (t) => {
   assert.equal(file.output, answerIn(GUIDE, "files.js"), file.stderr);
   assert.equal(readFileSync(join(folder, "bill.txt"), "utf8"), "24.50 EUR\n");
 
+  const replaced = await start("replace-file.js");
+  assert.equal(replaced.output, answerIn(GUIDE, "replace-file.js"), replaced.stderr);
   const again = await start("files.js");
   assert.match(again.stderr, /^Nothing was written: .*file_exists/);
   const refused = await start("write.js", "read");
