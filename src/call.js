@@ -19,7 +19,7 @@ import {
 } from "./errors.js";
 import { Answer, CHECK_FAILED } from "./connection.js";
 import { checkSignal, checkTime } from "./settings.js";
-import { isAborted, listen, unlisten } from "./wait.js";
+import { follow } from "./wait.js";
 
 const MAX_WAIT = 10_000;
 
@@ -91,8 +91,7 @@ export class Call {
   #time;
   #end;
   #timer;
-  #outer;
-  #onAbort;
+  #release = null;
   #retries;
   #count = 0;
   #maxValues;
@@ -103,19 +102,16 @@ export class Call {
     this.request = request;
     const usual = request.isFile ? limits.fileTimeout : limits.timeout;
     const time = timeout === undefined ? usual : checkTime(timeout);
-    this.#outer = checkSignal(signal);
+    const outer = checkSignal(signal);
     const most = request.isLook ? 1 : limits.retries;
     this.#retries = request.canRetry ? Math.min(most, limits.retries) : 0;
     this.#maxValues = limits.maxValues;
     this.#reuse = limits.reuseConnections;
     this.#time = time;
     this.#end = performance.now() + time;
-    this.#timer = setTimeout(() => this.#controller.abort(new RequestTimeout()), time);
     // The reason of the caller stays out of the error, because it can be any value.
-    this.#onAbort = () => this.#controller.abort(new RequestAborted());
-    if (!this.#outer) return;
-    if (isAborted(this.#outer)) this.#onAbort();
-    else listen(this.#outer, this.#onAbort);
+    if (outer) this.#release = follow(outer, () => this.#controller.abort(new RequestAborted()));
+    this.#timer = setTimeout(() => this.#controller.abort(new RequestTimeout()), time);
   }
 
   /** It comes when the time is over or when the caller stops the operation. */
@@ -125,7 +121,7 @@ export class Call {
 
   stop() {
     clearTimeout(this.#timer);
-    if (this.#outer) unlisten(this.#outer, this.#onAbort);
+    this.#release?.();
   }
 
   left() {

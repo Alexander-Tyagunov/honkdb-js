@@ -14,7 +14,7 @@ import {
 import { copyOf } from "./json.js";
 import * as requests from "./requests.js";
 import { checkSignal, checkTime } from "./settings.js";
-import { sleep } from "./wait.js";
+import { follow, sleep } from "./wait.js";
 
 const MAX_RUNS = 5;
 // LobsterQuery has no quotes for a name, so only these texts can go into a query. The list has each
@@ -57,14 +57,15 @@ export class Edit {
   #fields;
   #change;
   #reason;
-  #signal;
+  #controller = new AbortController();
+  #release = null;
   #start = clocks.now();
   #time;
   #runs = 0;
 
   constructor({ collection, id, fields, change }, { reason, timeout, signal }, limits) {
     this.#time = timeout === undefined ? limits.timeout : checkTime(timeout);
-    this.#signal = checkSignal(signal);
+    const outer = checkSignal(signal);
     if (!isName(collection, NO_COLLECTION)) refuse("edit cannot use this name of a collection");
     if (!Array.isArray(fields) || !fields.length) {
       refuse("fields must be a list with at least one name");
@@ -80,6 +81,13 @@ export class Edit {
     this.#id = requests.whole("edit", id, "id");
     this.#change = change;
     this.#reason = reason;
+    // All requests and pauses use the signal of this object, and not the one of the caller.
+    if (outer) this.#release = follow(outer, () => this.#controller.abort(new RequestAborted()));
+  }
+
+  /** Comes when `edit` is over. */
+  stop() {
+    this.#release?.();
   }
 
   /** The time and the signal for the next request. */
@@ -90,7 +98,7 @@ export class Edit {
     const timeout = this.#time - Math.max(steady, here.wall - this.#start.wall);
     // The shortest time of a request is 1 ms.
     if (!(timeout >= 1)) throw tooLate();
-    return { timeout, signal: this.#signal };
+    return { timeout, signal: this.#controller.signal };
   }
 
   read() {
@@ -157,9 +165,8 @@ export class Edit {
     const time = Math.random() * 10 * 2 ** this.#runs;
     if (time >= this.limits.timeout) throw tooLate();
     try {
-      await sleep(this.#signal ?? new AbortController().signal, time);
+      await sleep(this.#controller.signal, time);
     } catch {
-      // The reason of the caller stays out of the error, because it can be any value.
       throw new RequestAborted(null, { operation: "edit" });
     }
   }

@@ -96,18 +96,22 @@ export class Client {
   async edit(collection, id, fields, change, options = {}) {
     const more = settings.checkNames(options, ["reason", "timeout", "signal"], "edit");
     const edit = new Edit({ collection, id, fields, change }, more, this.#limits);
-    for (;;) {
-      // An error of the function ends it here, also when it is of the kind below.
-      const request = edit.write(await this.#run(edit.read(), edit.limits));
-      if (!request) return null;
-      let changed = null;
-      try {
-        return await this.#run(request, edit.limits);
-      } catch (error) {
-        if (!(error instanceof RecordChangedError)) throw error;
-        changed = error;
+    try {
+      for (;;) {
+        // An error of the function ends it here, also when it is of the kind below.
+        const request = edit.write(await this.#run(edit.read(), edit.limits));
+        if (!request) return null;
+        let changed = null;
+        try {
+          return await this.#run(request, edit.limits);
+        } catch (error) {
+          if (!(error instanceof RecordChangedError)) throw error;
+          changed = error;
+        }
+        await edit.wait(changed);
       }
-      await edit.wait(changed);
+    } finally {
+      edit.stop();
     }
   }
 
