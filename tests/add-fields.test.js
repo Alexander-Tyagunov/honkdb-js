@@ -242,21 +242,63 @@ test("edit sends no unknown member", async (t) => {
   assert.ok(!server.requests[1].includes("unknown"));
 });
 
-test("a write that is refused with an unknown code", async (t) => {
-  for (const code of ["name_retired", "saved_answer_unavailable"]) {
-    const server = await falseServer(t, refusal(409, code));
-    const error = await fails(sdk.RequestError, () => clientFor(t, server).write([NOTE]), code);
-    assert.equal(error.constructor, sdk.RequestError);
-    assert.equal(error.status, 409);
-    assert.match(error.message, /does not know the code/);
-    assert.doesNotMatch(error.message, /saved\./);
-    assert.equal(error.serverMessage().message, MARKER);
-    assert.equal(server.requests.length, 1);
+test("an unknown code after a write is an unknown outcome", async (t) => {
+  const read = answer(result([["1", "5"]], ["int", "int"], ["id", "n"]));
+  const info = answer({ version: "9", idempotency: { seconds: 3600 } });
+  let runs = 0;
+  const change = () => {
+    runs += 1;
+    return { n: 6 };
+  };
+  const calls = {
+    write: (client) => client.write([NOTE]),
+    upload: (client) => client.uploadFile("a", 1, "f", { name: "n", content: Buffer.alloc(0) }),
+    edit: (client) => client.edit("things", 1, ["n"], change),
+  };
+  const isRead = (request) => request.includes(" /v1/query ");
+  const isWrite = (request) => !isRead(request) && !request.startsWith("GET");
+  const statuses = [400, 401, 403, 408, 409, 413, 422, 429, 500, 503, 507];
+  const errors = [...statuses.map((status) => [status, "new_code"]), [409, "name_retired"]];
+  for (const [status, code] of errors) {
+    for (const writeKeys of [false, true]) {
+      for (const [name, call] of Object.entries(calls)) {
+        runs = 0;
+        const server = await falseServer(t, (request) => {
+          if (isRead(request)) return read;
+          return isWrite(request) ? refusal(status, code) : info;
+        });
+        const client = clientFor(t, server, { writeKeys });
+        const error = await fails(sdk.UnknownOutcomeError, () => call(client));
+        assert.deepEqual([error.reason, error.status], [code, status], name);
+        assert.match(error.message, /does not know the code, so the write can be saved/);
+        assert.equal(error.serverMessage().message, MARKER);
+        // No write goes out again, and the function of edit runs one time.
+        assert.equal(server.requests.filter(isWrite).length, 1, name);
+        assert.equal(runs, name === "edit" ? 1 : 0);
+      }
+    }
   }
-  // A known code needs no such text.
-  const known = await falseServer(t, refusal(409, "not_unique"));
-  const error = await fails(sdk.RequestError, () => clientFor(t, known).write([NOTE]));
-  assert.equal(error.detail, null);
+});
+
+test("an error of a write that does not say enough is an unknown outcome", async (t) => {
+  for (const status of [400, 401, 403, 404, 408, 409, 413, 429, 500, 503, 507]) {
+    for (const code of [{}, { code: 5 }, { code: "New Code" }, { code: "internal" }]) {
+      const server = await falseServer(t, answer({ error: { message: "x", ...code } }, status));
+      const write = () => clientFor(t, server).write([NOTE]);
+      const error = await fails(sdk.UnknownOutcomeError, write);
+      assert.equal(error.status, status);
+      assert.doesNotMatch(error.message, /does not know/);
+      assert.equal(server.requests.length, 1);
+    }
+  }
+});
+
+test("an unknown code without a write is a plain error", async (t) => {
+  for (const call of [(one) => one.query("things"), (one) => one.dryRun([NOTE])]) {
+    const client = clientFor(t, await falseServer(t, refusal(409, "name_retired")));
+    const error = await fails(sdk.RequestError, () => call(client), "name_retired");
+    assert.deepEqual([error.constructor, error.detail], [sdk.RequestError, null]);
+  }
 });
 
 test("an unknown code after a lost answer is an unknown outcome", async (t) => {

@@ -102,10 +102,7 @@ export class AuthError extends LobsterError {
   static defaultCode = "not_allowed";
 }
 
-/**
- * The server refused the request. With a code of the contract, nothing was saved. A later server
- * can have a code that this package does not know, and the text of the error then says so.
- */
+/** The server refused the request. Nothing was saved. */
 export class RequestError extends LobsterError {
   static defaultCode = "request_refused";
 }
@@ -155,11 +152,13 @@ export function tooLarge(what, limit, advice) {
 
 /**
  * A write was sent, and nobody knows if the server saved it. `reason` is the code of the problem.
+ * It can also be a code of a later server that this package does not know.
  */
 export class UnknownOutcomeError extends LobsterError {
   static defaultCode = "unknown_outcome";
 
   get reason() {
-    return this.detail;
+    // A sentence for the reader can follow the code.
+    return this.detail?.split(".")[0] ?? null;
   }
 }

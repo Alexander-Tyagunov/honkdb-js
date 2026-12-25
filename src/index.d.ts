@@ -608,11 +608,7 @@ export class RequestAborted extends LobsterError {
 export class AuthError extends LobsterError {
   readonly name: "AuthError";
 }
-/**
- * The server refused the request. With a code of the contract, nothing was saved. A later server
- * can have a code that this package does not know. The text of the error then says so. Read
- * {@link LobsterError.serverMessage} before you send such a write again.
- */
+/** The server refused the request. Nothing was saved. */
 export class RequestError extends LobsterError {
   readonly name: "RequestError" | "RolesCanUseError";
 }
@@ -648,6 +644,9 @@ export class ProtocolError extends LobsterError {
 /** A write was sent, and nobody knows if the server saved it. */
 export class UnknownOutcomeError extends LobsterError {
   readonly name: "UnknownOutcomeError";
-  /** The code of the problem, such as `connection_failed` or `answer_too_large`. */
+  /**
+   * The code of the problem, such as `connection_failed` or `answer_too_large`. It can also be a
+   * code of a later server that this package does not know, and the text of the error then says so.
+   */
   get reason(): string | null;
 }

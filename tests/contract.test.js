@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import * as sdk from "../src/index.js";
-import { KNOWN } from "../src/call.js";
+import { NOT_SAVED, OPEN } from "../src/call.js";
 import * as requests from "../src/requests.js";
 import { PACKAGE } from "./programs.js";
 import {
@@ -146,7 +146,7 @@ test("errors have the code of the server", async (t) => {
     [409, "not_unique", sdk.RequestError],
     [413, "request_too_large", sdk.RequestError],
     [421, "wrong_host", sdk.RequestError],
-    [422, "a_code_of_the_future", sdk.RequestError],
+    [422, "check_failed", sdk.RequestError],
     [429, "rate_limited", sdk.BusyError],
     [503, "busy", sdk.BusyError],
     [507, "disk_full", sdk.ServerError],
@@ -464,7 +464,9 @@ test("the client knows each code of the contract", () => {
   const [, text] = /x-known-codes:\n((?: +"\d{3}": \[.*\]\n)+)/.exec(source);
   const codes = [...text.matchAll(/\[(.*)\]/g)].flatMap(([, list]) => list.split(", "));
   assert.ok(codes.length > 30);
-  assert.deepEqual([...KNOWN].sort(), [...new Set(codes)].sort());
+  assert.deepEqual([...NOT_SAVED, ...OPEN].sort(), [...new Set(codes)].sort());
+  // The contract promises for all others that nothing was saved.
+  assert.deepEqual(codes.filter((code) => !NOT_SAVED.has(code)), ["internal"]);
 });
 
 test("only the reads of the contract are sent again", () => {

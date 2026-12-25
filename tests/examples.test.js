@@ -16,7 +16,14 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { PACKAGE, run } from "./programs.js";
-import { falseServer, folderFor, makeCertificates, realServer } from "./support.js";
+import {
+  answer,
+  falseServer,
+  folderFor,
+  makeCertificates,
+  MARKER,
+  realServer,
+} from "./support.js";
 
 const README = readFileSync(join(PACKAGE, "README.md"), "utf8");
 const GUIDE = readFileSync(join(PACKAGE, "docs/guide.md"), "utf8");
@@ -132,6 +139,43 @@ test("the answers are those of the guide", async (t) => {
   const refused = await start("write.js", "read");
   assert.equal(refused.stderr.trim(), "Not saved: dryRun: forbidden (status 403)");
   assert.deepEqual([again.code, refused.code], [1, 1]);
+});
+
+test("new fields need a person", async (t) => {
+  const folder = projectFor(t);
+  const added = { collection: "customers", field: "language", filled: 2 };
+  const tried = { committed: false, dry_run: true, records: [], more: 0 };
+  const cases = [
+    [{ added_fields: [] }, "new fields"],
+    [{}, "new fields"],
+  ];
+  for (const [one, other, problem] of [
+    [[], [], null],
+    [false, false, null],
+    [["own"], [], "could use"],
+    [[], ["own"], "could use"],
+    [true, false, "could use"],
+    [false, true, "could use"],
+    [undefined, undefined, "tell the roles"],
+    [undefined, [], "tell the roles"],
+    [[], undefined, "tell the roles"],
+    [undefined, ["own"], "tell the roles"],
+  ]) {
+    // JSON leaves an undefined member out.
+    const told = { ...added, visible_to_roles: one, writable_by_roles: other };
+    cases.push([{ added_fields: [told] }, problem]);
+  }
+  for (const [members, problem] of cases) {
+    const server = await falseServer(t, (request) => {
+      const isDry = request.includes('"dry_run":true');
+      return answer({ ...(isDry ? tried : { committed: true, inserted_ids: [] }), ...members });
+    });
+    const example = runExample(folder, "add-fields.js", server.url, { LOBSTER_TOKEN: MARKER });
+    const { output, stderr, code } = await example;
+    if (problem) assert.match(stderr, new RegExp(`${problem}.*: ask a person`));
+    else assert.match(output, /saved$/);
+    assert.deepEqual([server.requests.length, code], problem ? [1, 1] : [2, 0], stderr);
+  }
 });
 
 test("a write without an answer", async (t) => {

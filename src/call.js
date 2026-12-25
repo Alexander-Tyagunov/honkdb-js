@@ -23,19 +23,26 @@ import { checkSignal, checkTime } from "./settings.js";
 import { follow } from "./wait.js";
 
 const MAX_WAIT = 10_000;
-// The codes of the contract that say that a write is not saved.
-export const KNOWN = new Set(
+// With one of these codes, the contract promises that a write is not saved.
+export const NOT_SAVED = new Set(
   (
     "invalid_request invalid_query invalid_input invalid_value unknown_name unauthorized " +
     "forbidden not_allowed not_found record_not_found method_not_allowed request_timeout " +
     "id_exists not_unique broken_link backup_running no_backup_dir cursor_expired key_reused " +
     "record_changed roles_can_use request_too_large wrong_host required check_failed " +
-    "query_too_large query_timeout result_too_large write_too_large rate_limited internal busy " +
+    "query_too_large query_timeout result_too_large write_too_large rate_limited busy " +
     "disk_full"
   ).split(" "),
 );
+// The other codes of the contract.
+export const OPEN = new Set(["internal"]);
 
-function refusal({ operation, changesData }, answer) {
+// The text of the server can have data, so it does not go into the text of the error.
+const NEW_CODE =
+  ". This client does not know the code, so the write can be saved. serverMessage() has the text " +
+  "of the server";
+
+function refusal({ operation }, answer) {
   const { status } = answer;
   let { code, message } = readServerError(answer);
   let Kind = ServerError;
@@ -65,10 +72,6 @@ function refusal({ operation, changesData }, answer) {
   } else if (status === 507) {
     code ??= "disk_full";
   }
-  if (changesData && code !== null && !KNOWN.has(code)) {
-    // The text of the server can have data, so it does not go into the text of the error.
-    detail = "this client does not know the code. serverMessage() has the text of the server";
-  }
   const requestId = requestIdOf(answer);
   return new Kind(code, { operation, status, detail, requestId, server: message });
 }
@@ -76,13 +79,13 @@ function refusal({ operation, changesData }, answer) {
 /**
  * Is it an error of LobsterDB that says that nothing was saved? A proxy between the client and the
  * server can send the same status after the server saved the data, so the status is not sufficient.
+ * A code that this client does not know can mean anything.
  */
 function saysNotSaved(answer) {
   const { code } = readServerError(answer);
-  if (code === null || !answer.headers.has("lobster-api-version")) return false;
+  if (!NOT_SAVED.has(code) || !answer.headers.has("lobster-api-version")) return false;
   const { status } = answer;
-  // With this code, another request with the same key can still save the data.
-  if (status >= 400 && status < 500) return code !== "in_progress";
+  if (status >= 400 && status < 500) return true;
   return (status === 503 && code === "busy") || (status === 507 && code === "disk_full");
 }
 
@@ -195,7 +198,11 @@ export class Call {
     const { request } = this;
     if (answer.status === 200) return { value: this.#value };
     const error = refusal(request, answer);
-    if (request.changesData && !saysNotSaved(answer)) throw this.unknown(error);
+    if (request.changesData && !saysNotSaved(answer)) {
+      const { code } = readServerError(answer);
+      const isNew = code !== null && !NOT_SAVED.has(code) && !OPEN.has(code);
+      throw this.unknown(error, isNew ? NEW_CODE : "");
+    }
     if (![429, 503].includes(answer.status) || request.isLook) throw error;
     return this.#wait(error, answer.headers.get("retry-after"));
   }
@@ -224,7 +231,7 @@ export class Call {
   }
 
   /** Returns the error for a write that went out without a clear answer. */
-  unknown(error) {
+  unknown(error, more = "") {
     const { operation } = this.request;
     if (error instanceof RequestAborted) {
       return new RequestAborted(UnknownOutcomeError.defaultCode, { operation });
@@ -232,7 +239,7 @@ export class Call {
     return new UnknownOutcomeError(null, {
       operation,
       status: error.status,
-      detail: error.code,
+      detail: error.code + more,
       requestId: error.requestId,
       server: error.serverMessage(),
     });

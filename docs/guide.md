@@ -202,16 +202,25 @@ const change = {
   fields: [{ name: "language", type: "string" }],
   fill: { language: "en" },
 };
+function problemOf(addedFields) {
+  if (!addedFields?.length) return "The server does not tell the new fields";
+  // Each is a list of names, or true or false, or null when the server does not tell it.
+  const roles = addedFields.flatMap((one) => [one.visibleToRoles, one.writableByRoles]);
+  if (roles.includes(null)) return "The server does not tell the roles";
+  return roles.flat().some(Boolean) ? "Roles of the database could use the field" : null;
+}
+
 const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
 try {
   const { addedFields } = await db.dryRun([change]);
-  if (addedFields === null) throw new Error("The server does not tell the new fields");
-  const [added] = addedFields;
-  console.log(added.field, "gets a value in", added.filled, "records");
-  const seen = [added.visibleToRoles, added.writableByRoles].flat();
-  if (seen.some(Boolean)) {
-    console.log("Roles of the database could use the field: ask a person");
+  const problem = problemOf(addedFields);
+  if (problem) {
+    console.error(`${problem}: ask a person`);
+    process.exitCode = 1;
   } else {
+    for (const { field, filled } of addedFields) {
+      console.log(field, "gets a value in", filled, "records");
+    }
     await db.write([change], { reason: "the language of a customer" });
     console.log("saved");
   }
@@ -482,13 +491,13 @@ Each error of the client is a `LobsterError`.
 | `RequestTimeout` | there was no answer in time | no |
 | `RequestAborted` | your `signal` stopped the call. Its `name` is `AbortError` | **yes**, when `code` is `unknown_outcome` |
 | `AuthError` | the token is not valid, or its role does not permit the call | no |
-| `RequestError` | the server refused the request | no, except with a code that the client does not know |
+| `RequestError` | the server refused the request | no |
 | `RecordChangedError` | another program changed the record, so an `expected` value is not right any more | no |
 | `RolesCanUseError` | a role of the database could use a new field, and a person must decide. It is also a `RequestError` | no |
 | `BusyError` | the server is busy, or the token sent too many requests | no |
 | `ServerError` | the server failed. For a write, this is only a full disk | no |
 | `ProtocolError` | the answer is not one of this API, not one to this request, or too large | no |
-| `UnknownOutcomeError` | a write was sent, and there is no clear answer | **yes** |
+| `UnknownOutcomeError` | a write was sent, and there is no clear answer, or one with a code that the client does not know | **yes** |
 
 ```js
 import { AuthError, BusyError, Client, LobsterError } from "lobsterdb";
@@ -527,9 +536,10 @@ did you mean 'price'?
 
 - The text of an error has the operation, the code and the status. It has no value of the server, no address and no
   token. `error.code` is for programs, and `error.requestId` finds the request in the log of the server.
-- A later server can refuse a write with a code that the client does not know. The text of the error then says so, and
-  `error.code` has the code. Read `error.serverMessage()` before you send the write again. After a lost answer, such a
-  code is an `UnknownOutcomeError`, like each other error.
+- A later server can answer a write with a code that the client does not know. That is an `UnknownOutcomeError`, because
+  the client cannot tell if the write is saved. `error.reason` has the code, and the client does not send the write
+  again. Look at the data, and read `error.serverMessage()`, before you send it again. A read or a dry run saves
+  nothing, so such a code is there a `RequestError`, or the class of its status.
 - **`error.serverMessage()` can have data.** Do not write it to a log, and do not show it to other people.
 
 ### What a log or another tool can see
