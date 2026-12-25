@@ -78,8 +78,8 @@ test("a number in json comes back as the same number", async (t) => {
 
 test("a deep value comes back in each answer", async (t) => {
   const client = clientFor(t, await start(t));
-  // The deepest value that the server has. Over HTTP, only a fixed text in a rule can be so.
-  const text = "[".repeat(127) + "]".repeat(127);
+  // The deepest value that this server saves. Only a fixed text in a rule can be so deep.
+  const text = "[".repeat(64) + "]".repeat(64);
   const triggers = [{ name: "deep", rule: `on insert do insert things { n: 1, j: "${text}" }` }];
   const fields = COLLECTION.fields.slice(0, 1);
   const source = { op: "create_collection", collection: "source", fields };

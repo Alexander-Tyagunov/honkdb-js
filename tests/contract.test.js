@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import * as sdk from "../src/index.js";
+import { KNOWN } from "../src/call.js";
 import * as requests from "../src/requests.js";
 import { PACKAGE } from "./programs.js";
 import {
@@ -456,6 +457,14 @@ test("a wrong server cannot keep the pages of the history running", async (t) =>
     for await (const entry of client.iterateHistory()) assert.equal(entry.change, 3);
   };
   await fails(sdk.ProtocolError, read);
+});
+
+test("the client knows each code of the contract", () => {
+  const source = readFileSync(join(PACKAGE, "conformance/openapi.yaml"), "utf8");
+  const [, text] = /x-known-codes:\n((?: +"\d{3}": \[.*\]\n)+)/.exec(source);
+  const codes = [...text.matchAll(/\[(.*)\]/g)].flatMap(([, list]) => list.split(", "));
+  assert.ok(codes.length > 30);
+  assert.deepEqual([...KNOWN].sort(), [...new Set(codes)].sort());
 });
 
 test("only the reads of the contract are sent again", () => {

@@ -24,7 +24,7 @@ import { follow } from "./wait.js";
 
 const MAX_WAIT = 10_000;
 // The codes of the contract that say that a write is not saved.
-const KNOWN = new Set(
+export const KNOWN = new Set(
   (
     "invalid_request invalid_query invalid_input invalid_value unknown_name unauthorized " +
     "forbidden not_allowed not_found record_not_found method_not_allowed request_timeout " +
