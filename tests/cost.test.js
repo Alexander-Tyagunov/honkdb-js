@@ -57,15 +57,15 @@ test("no text needs much more time than a usual one", () => {
 
 test("a long error has only its status", async (t) => {
   for (const [size, code] of [
-    [200 << 10, "bad_query"],
+    [200 << 10, "invalid_query"],
     [300 << 10, "request_refused"],
   ]) {
-    const body = { error: { code: "bad_query", message: "x".repeat(size) } };
+    const body = { error: { code: "invalid_query", message: "x".repeat(size) } };
     const client = clientFor(t, await falseServer(t, answer(body, 400)));
     const error = await fails(sdk.RequestError, () => client.query("things"), code);
     assert.equal(error.status, 400);
     // Without a clear error, nobody knows if the write is saved.
-    const Kind = code === "bad_query" ? sdk.RequestError : sdk.UnknownOutcomeError;
+    const Kind = code === "invalid_query" ? sdk.RequestError : sdk.UnknownOutcomeError;
     await fails(Kind, () => client.write(WRITE));
   }
 });
