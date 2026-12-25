@@ -16,3 +16,5 @@
   the `reason` of the `UnknownOutcomeError`.
 - An answer can have 131 levels of lists and objects, which is the most that LobsterDB sends. Before, the client
   refused an answer with a very deep value in a `json` field.
+- The client reads the code and the message of an error only when the answer has at most 256 KiB. The errors of
+  LobsterDB are much shorter.

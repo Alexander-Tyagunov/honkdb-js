@@ -543,6 +543,9 @@ helps. After a write, the error is an `UnknownOutcomeError`, and its `reason` is
 send the write again. The server has a limit of its own for an answer, with the code `result_too_large` in a
 `RequestError`.
 
+The client checks and reads an answer in one piece, and the event loop does no other work in this time. A smaller
+`maxValues` makes it shorter.
+
 The server also limits the work of one write. Its changes can read and write 128 MiB of records, and no new change
 starts after 30 s. With more work, or with a request that is too large for the server, you get a `RequestError` with the
 code `write_too_large` or `request_too_large`, and nothing is saved. Send fewer changes in one call then.
