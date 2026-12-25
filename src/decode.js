@@ -9,6 +9,9 @@ const MAX_INT = (1n << 63n) - 1n;
 const INT = /^-?[0-9]{1,19}$/;
 const ID = /^(?:0|[1-9][0-9]{0,18})$/;
 const DECIMAL = /^-?[0-9]{1,40}(?:\.[0-9]{1,40})?$/;
+// The server cuts long values in its errors, so an error of LobsterDB is much shorter. The client
+// reads an error more than one time.
+const MAX_ERROR = 256 << 10;
 const STATES = ["before", "after", "record"];
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -36,7 +39,8 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 /** Reads the object of an answer. `isFree` finds the values of the user, see `readJson`. */
 function readObject(answer, isFree) {
   const kind = (answer.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const isJson = kind === "application/json";
+  const isShort = answer.status === 200 || answer.body.length <= MAX_ERROR;
+  const isJson = kind === "application/json" && isShort;
   const value = isJson ? readJson(answer.body, answer.maxValues, isFree) : null;
   if (!isObject(value)) throw invalid("the answer is not a JSON object");
   return value;
