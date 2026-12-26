@@ -188,6 +188,30 @@ export class Client {
     return this.#start("info", options, [], requests.info);
   }
 
+  remember(topic, text, options) {
+    const names = ["also", "about", "space", "source", "pinned", "until", "links"];
+    names.push("vector", "replaces");
+    // `undefined` is here a value that got lost, and not an option that the caller left out.
+    const given = names.filter((name) => name in Object(options));
+    return this.#start("remember", options, [...names, "reason"], (more) =>
+      requests.remember(topic, text, more, given),
+    );
+  }
+
+  recall(options) {
+    const names = ["text", "topic", "about", "space", "pinned", "fromOthers", "limit", "maxBytes"];
+    names.push("vector");
+    // `undefined` is here a value that got lost, and not a filter that the caller left out.
+    const given = names.filter((name) => name in Object(options));
+    return this.#start("recall", options, names, (more) => requests.recall(more, given));
+  }
+
+  forget(id, version, options) {
+    return this.#start("forget", options, ["reason"], (more) =>
+      requests.forget(id, version, more),
+    );
+  }
+
   backup(options) {
     return this.#start("backup", options, [], requests.backup);
   }

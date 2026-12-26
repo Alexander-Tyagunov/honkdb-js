@@ -18,7 +18,7 @@ const CASES = new URL("../conformance/", import.meta.url);
 const MEMBERS = "name method path token json parts headers raw times answer".split(" ");
 const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split(" ");
 // The client has no operation for these. A new address must be here or in `actionOf`.
-const OTHER_PATHS = "/v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
+const OTHER_PATHS = "/v1/schema /v1/export /v1/load /v1/none /metrics /v1/pattern".split(" ");
 // The cases of these files need requests that the client cannot send, such as a load.
 const OTHER_FILES = ["export", "hidden_schema", "labels", "load", "repeat", "schema"];
 // Later cases need these changes, which have a key.
@@ -101,6 +101,15 @@ function actionOf(source) {
     const { changes, ...more } = json;
     return async (client) => ofWrite(await client.write(changes, more));
   }
+  if (path === "/v1/recall") {
+    const { from_others: fromOthers, max_bytes: maxBytes, vector, ...more } = json;
+    only(more, "text", "topic", "about", "space", "pinned", "limit");
+    if (Object.values(json).includes(null)) throw new Left("a null that the client never sends");
+    if (fromOthers !== undefined) more.fromOthers = fromOthers;
+    if (maxBytes !== undefined) more.maxBytes = maxBytes;
+    if (vector) more.vector = new sdk.Vector(vector.model, vector.values);
+    return async (client) => ofRecall(await client.recall(more));
+  }
   if (path === "/v1/history") {
     only(json, "collection", "id", "change", "before", "limit");
     const more = { ...json };
@@ -169,21 +178,35 @@ function withOthers({ other, ...known }) {
   return { ...withoutNull(known), ...other };
 }
 
-function ofInfo({ schemaChanges, keySeconds, ...more }) {
+function ofInfo({ schemaChanges, keySeconds, memory, ...more }) {
   const body = withOthers(more);
+  if (memory) body.memory = true;
   if (schemaChanges.length) body.schema_changes = schemaChanges;
   if (keySeconds !== null) body.idempotency = { seconds: keySeconds };
   return body;
 }
 
+function ofRecall({ notes, fromOthers, ...more }) {
+  const written = notes.map(({ id, links, pinned, ...note }) => {
+    const body = { ...withOthers(note), id: textOf(id, "int") };
+    if (pinned) body.pinned = true;
+    if (links.length) body.links = links.map((link) => textOf(link, "int"));
+    return body;
+  });
+  return { ...withOthers(more), from_others: fromOthers, notes: written };
+}
+
 /** The client has an empty list, or null after a repeated answer, for a missing member. */
-function ofAdded({ addedFields, secondLinks }) {
+function ofAdded({ addedFields, secondLinks, notes }) {
   const added = (addedFields ?? []).map(({ visibleToRoles, writableByRoles, ...more }) =>
     withOthers({ ...more, visible_to_roles: visibleToRoles, writable_by_roles: writableByRoles }),
   );
   const body = {};
   if (added.length) body.added_fields = added;
   if (secondLinks?.length) body.second_links = secondLinks.map(withOthers);
+  if (notes?.length) {
+    body.notes = notes.map(({ id, ...note }) => ({ ...withOthers(note), id: textOf(id, "int") }));
+  }
   return body;
 }
 
@@ -310,6 +333,7 @@ function hasPath(body, path) {
 function kindOf({ status, code }) {
   if (code === "record_changed") return sdk.RecordChangedError;
   if (code === "roles_can_use") return sdk.RolesCanUseError;
+  if (code === "note_exists") return sdk.NoteExistsError;
   if ([401, 403].includes(status)) return sdk.AuthError;
   if ([429, 503].includes(status)) return sdk.BusyError;
   return status < 500 ? sdk.RequestError : sdk.ServerError;

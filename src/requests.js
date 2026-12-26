@@ -86,6 +86,26 @@ export class Param {
   }
 }
 
+/** The meaning of a text as numbers, from a model of the program. */
+export class Vector {
+  // A private field, because a log shows all others.
+  #values;
+
+  constructor(model, values) {
+    const isList = [Array, Float32Array, Float64Array].some((kind) => values instanceof kind);
+    // The checks and the request use this copy.
+    const copy = isList ? Array.from(values) : null;
+    if (!isVector({ model, values: copy })) refuse("Vector", WRONG_VECTOR);
+    this.model = model;
+    this.#values = Object.freeze(copy);
+    Object.freeze(this);
+  }
+
+  get values() {
+    return this.#values;
+  }
+}
+
 /** Returns the JSON form of one value, or `undefined`. */
 function paramOf(value) {
   if (value instanceof Param) {
@@ -171,8 +191,70 @@ function hasWrongExpected(change) {
   return JSON.isRawJSON(expected) || !Object.keys(expected).length;
 }
 
-/** Looks at `add_fields`. A program that lost a value must not get records without one. */
-function problemOfFields(change) {
+const WRONG_VERSION =
+  "version must be the number that recall gave. Read the note again with recall";
+const WRONG_REPLACES =
+  "replaces must be the version that recall gave. Read the note again with recall";
+
+// Without one of these, the note is another one: for more readers, or for a longer time.
+const OPTIONS_OF_NOTE = "also about space source pinned until links vector".split(" ");
+const WRONG_LINKS = "links must be a list with the ids of notes";
+const WRONG_VECTOR =
+  "a vector must have the name of a model, and a list with at least one finite number";
+
+const MUST_BE_GIVEN = "must not be null, undefined or blank";
+// `trim` does not remove U+0085, but the server does.
+const BLANK = /^[\p{White_Space}\uFEFF]*$/u;
+
+/** The server reads a blank text as left out. */
+function isLeftOut(value) {
+  return value === undefined || value === null || (typeof value === "string" && BLANK.test(value));
+}
+
+function problemOfNote(note) {
+  const lost = OPTIONS_OF_NOTE.find((name) => name in note && isLeftOut(note[name]));
+  if (lost) return `${lost} ${MUST_BE_GIVEN}. For a note without it, leave it out`;
+  if ("links" in note && !(Array.isArray(note.links) && Array.from(note.links).every(isIdOfNote))) {
+    return WRONG_LINKS;
+  }
+  if ("vector" in note && !isVector(note.vector)) return WRONG_VECTOR;
+  return "replaces" in note && !isVersion(note.replaces) ? WRONG_REPLACES : null;
+}
+
+function isIdOfNote(value) {
+  // In a copy, a bigint is already its text.
+  const id = JSON.isRawJSON(value) ? value.rawJSON : value;
+  return isId(id) && String(id) !== "0";
+}
+
+/** Looks at the form of a vector in JSON. The server knows how many numbers it can have. */
+function isVector(value) {
+  if (value === null || typeof value !== "object" || Object.keys(value).length !== 2) return false;
+  const { model, values } = value;
+  if (typeof model !== "string" || BLANK.test(model) || !Array.isArray(values)) return false;
+  return values.length > 0 && values.every((one) => Number.isFinite(one));
+}
+
+/** Puts the parts of a `Vector` in its place. */
+function withVector(operation, given) {
+  if (!("vector" in given) || isLeftOut(given.vector)) return given;
+  const { vector } = given;
+  if (!(vector instanceof Vector)) refuse(operation, "vector must be a Vector");
+  return { ...given, vector: { model: vector.model, values: vector.values } };
+}
+
+/** Is this a whole number from 1 to 2^63-1? In a copy, a bigint is already its text. */
+function isVersion(value) {
+  const isCopy = JSON.isRawJSON(value) && ID.test(value.rawJSON);
+  const version = isCopy ? BigInt(value.rawJSON) : value;
+  const isWhole = typeof version === "bigint" || Number.isSafeInteger(version);
+  return isWhole && version >= 1 && version <= MAX_ID;
+}
+
+/** Looks for a value that the program lost, where the server would do more without it. */
+function problemOf(change) {
+  if (change?.op === "forget" && !isVersion(change.version)) return WRONG_VERSION;
+  if (change?.op === "remember") return problemOfNote(change);
   if (change?.op !== "add_fields") return null;
   const { fields, fill } = change;
   if (Array.isArray(fields) && !fields.length) return "fields must have at least one field";
@@ -195,9 +277,15 @@ function problemOfNames(change) {
   return "reuse_names must be a list with at least one name. To use no name again, leave it out";
 }
 
+/** Names the members of a change whose `undefined` gets an error of its own, as `null`. */
+function isLost(name, { op }) {
+  if (op === "remember") return name === "replaces" || OPTIONS_OF_NOTE.includes(name);
+  return name === "expected" || (op === "forget" && name === "version");
+}
+
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
-  const copy = copyOf(operation, changes, 1, "expected");
+  const copy = copyOf(operation, changes, 1, isLost);
   const wrong = copy.findIndex(hasWrongExpected);
   if (wrong >= 0) {
     refuse(
@@ -207,7 +295,7 @@ function changesOf(operation, changes) {
     );
   }
   copy.forEach((change, at) => {
-    const problem = problemOfFields(change) ?? problemOfNames(change);
+    const problem = problemOf(change) ?? problemOfNames(change);
     if (problem) refuse(operation, `in change ${at + 1}, ${problem}`);
   });
   if (copy.some(hasWrongId)) {
@@ -221,7 +309,7 @@ function changesOf(operation, changes) {
 }
 
 /** The names of the operations. They tell which members the answer must have. */
-const operationsOf = ({ changes }) => new Set(changes.map((change) => change?.op));
+const operationsOf = ({ changes }) => changes.map((change) => change?.op);
 
 export function write(changes, { reason }, operation = "write") {
   const body = changesOf(operation, changes);
@@ -240,6 +328,41 @@ export function dryRun(changes) {
   const decodeAnswer = (answer) => decode.decodeDryRun(answer, sent);
   // It saves nothing, but it goes to the address for writes. Only a read is sent again.
   return request("dryRun", "POST", "/v1/write", decodeAnswer, { body, canRetry: false });
+}
+
+/** `names` has the options that the caller gave, also those whose value got lost. */
+export function remember(topic, text, { reason, ...more }, names) {
+  const options = Object.fromEntries(names.map((name) => [name, more[name]]));
+  const given = withVector("remember", options);
+  const problem = problemOfNote(given);
+  if (problem) refuse("remember", problem);
+  const change = { op: "remember", topic, text, ...given };
+  const { body } = write([change], { reason }, "remember");
+  // It never has a key, because a repeated answer has no notes.
+  return request("remember", "POST", "/v1/write", decode.decodeRemembered, { body, ...ONCE });
+}
+
+export function forget(id, version, { reason }) {
+  if (!isVersion(version)) refuse("forget", WRONG_VERSION);
+  const change = { op: "forget", id: whole("forget", id, "id"), version };
+  const more = { body: write([change], { reason }, "forget").body, takesKey: true, ...ONCE };
+  return request("forget", "POST", "/v1/write", decode.decodeForgotten, more);
+}
+
+/** `names` has the filters that the caller gave, also those whose value got lost. */
+export function recall(filters, names) {
+  let wanted = {};
+  for (const name of names) {
+    const value = filters[name];
+    if (isLeftOut(value)) {
+      // Without the filter, the program would get other notes than it wanted.
+      refuse("recall", `${name} ${MUST_BE_GIVEN}. To search without it, leave it out`);
+    }
+    wanted[{ fromOthers: "from_others", maxBytes: "max_bytes" }[name] ?? name] = value;
+  }
+  wanted = withVector("recall", wanted);
+  const body = writeJson("recall", wanted);
+  return request("recall", "POST", "/v1/recall", decode.decodeRecall, { body });
 }
 
 export function history({ collection, id, change, before, limit }) {

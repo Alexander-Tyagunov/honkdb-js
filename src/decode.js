@@ -15,6 +15,9 @@ const MAX_ERROR = 256 << 10;
 const STATES = ["before", "after", "record"];
 const HASH = /^[0-9a-f]{64}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
+// The members that each note has, and those that some have.
+const NOTE = ["topic", "text", "by", "role", "created", "updated"];
+const MORE = ["also", "about", "space", "source", "until"];
 
 function invalid(detail, operation = null) {
   return new ProtocolError(null, { operation, detail });
@@ -43,6 +46,7 @@ function others(source, ...known) {
 const isText = (value) => typeof value === "string";
 const isFlag = (value) => typeof value === "boolean";
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const isVersion = (value) => isCount(value) && value > 0;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Reads the object of an answer. `isFree` finds the values of the user, see `readJson`. */
@@ -290,6 +294,26 @@ function newFieldsOf(body, isExpected) {
   };
 }
 
+/** Reads the notes, one for each `remember`. Without them, a write can still be saved. */
+function savedNotesOf(body, sent, isTried) {
+  const count = sent.filter((kind) => kind === "remember").length;
+  if (!Object.hasOwn(body, "notes")) return count ? null : [];
+  const notes = listOf(body, "notes", isObject);
+  // The program could take the id of another note.
+  if (notes.length !== count) throw invalid("the answer has not one note for each 'remember'");
+  return notes.map((note) => {
+    const id = own(note, "id");
+    const saved = {
+      // Only a dry run has a note without an id: a new one.
+      id: isTried && id === null ? null : toId(id),
+      version: field(note, "version", isVersion),
+      changed: field(note, "changed", isFlag),
+      other: others(note, "id", "version", "changed"),
+    };
+    return hide(saved, "other");
+  });
+}
+
 /** Returns the names, or `null` when the server did not tell if there are some. */
 const toldOf = (source, name) =>
   Object.hasOwn(source, name) ? listOf(source, name, isText) : null;
@@ -317,10 +341,12 @@ function renamedOf(body, isExpected) {
   });
 }
 
-const isRename = (sent) => sent.has("rename_field") || sent.has("rename_collection");
+const isRename = (sent) => sent.includes("rename_field") || sent.includes("rename_collection");
 
 // The members that a write and a dry run have.
-const BOTH = "committed types triggers added_fields second_links renamed schema_kept".split(" ");
+const BOTH = "committed types triggers added_fields second_links renamed schema_kept notes".split(
+  " ",
+);
 const ONLY_WRITE = ["inserted_ids", "change", "defaults", "defaults_complete", "note"];
 const ONLY_DRY_RUN =
   "dry_run records more roles_changed outside older_versions reuse_risk".split(" ");
@@ -337,7 +363,8 @@ export function decodeInfo(answer) {
     version: field(body, "version", isText),
     schemaChanges: listOf(body, "schema_changes", isText, []),
     keySeconds: keySecondsOf(body),
-    other: others(body, "version", "schema_changes", "idempotency"),
+    memory: field(body, "memory", isFlag, false),
+    other: others(body, "version", "schema_changes", "idempotency", "memory"),
   };
   return hide(info, "other");
 }
@@ -352,7 +379,7 @@ function keySecondsOf({ idempotency = null }) {
   return seconds;
 }
 
-export function decodeWrite(answer, sent = new Set()) {
+export function decodeWrite(answer, sent = []) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
@@ -368,18 +395,19 @@ export function decodeWrite(answer, sent = new Set()) {
     triggers: triggersOf(body),
     replayed: isReplayed,
     // A repeated answer does not have them, also when the write added a field.
-    ...newFieldsOf(body, !isReplayed && !sent.has("add_fields")),
+    ...newFieldsOf(body, !isReplayed && !sent.includes("add_fields")),
     renamed: renamedOf(body, !isReplayed && !isRename(sent)),
     schemaKept: isReplayed
       ? maybe(body, "schema_kept", isFlag)
       : field(body, "schema_kept", isFlag, false),
     note: adviceOf(body, "note"),
+    notes: savedNotesOf(body, sent, false),
     other: others(body, ...BOTH, ...ONLY_WRITE),
   };
   return hide(written, "defaults", "triggers", "note", "other");
 }
 
-export function decodeDryRun(answer, sent = new Set()) {
+export function decodeDryRun(answer, sent = []) {
   const body = readObject(answer, isJsonInRecord);
   field(body, "dry_run", (value) => value === true);
   field(body, "committed", (value) => value === false);
@@ -389,16 +417,51 @@ export function decodeDryRun(answer, sent = new Set()) {
     records: typed(listOf(body, "records", isObject), types),
     more: field(body, "more", isCount),
     triggers: triggersOf(body),
-    ...newFieldsOf(body, !sent.has("add_fields")),
+    ...newFieldsOf(body, !sent.includes("add_fields")),
     renamed: renamedOf(body, !isRename(sent)),
     schemaKept: field(body, "schema_kept", isFlag, false),
     rolesChanged: toldOf(body, "roles_changed"),
     outside: adviceOf(body, "outside"),
     olderVersions: adviceOf(body, "older_versions"),
     reuseRisk: adviceOf(body, "reuse_risk"),
+    notes: savedNotesOf(body, sent, true),
     other: others(body, ...BOTH, ...ONLY_DRY_RUN),
   };
   return hide(tried, "records", "triggers", "outside", "olderVersions", "reuseRisk", "other");
+}
+
+export function decodeRemembered(answer) {
+  const { notes } = decodeWrite(answer, ["remember"]);
+  if (notes === null) throw invalid("the answer does not tell the saved note");
+  return notes[0];
+}
+
+export function decodeForgotten(answer) {
+  decodeWrite(answer);
+}
+
+function noteOf(source) {
+  const note = { id: toId(own(source, "id")), version: field(source, "version", isVersion) };
+  for (const name of NOTE) note[name] = field(source, name, isText);
+  for (const name of MORE) {
+    note[name] = Object.hasOwn(source, name) ? field(source, name, isText) : null;
+  }
+  note.pinned = field(source, "pinned", isFlag, false);
+  // The server gives only the links that this client can follow.
+  note.links = field(source, "links", Array.isArray, []).map(toId);
+  note.other = others(source, "id", "version", "pinned", "links", ...NOTE, ...MORE);
+  return hide(note, ...NOTE, ...MORE, "pinned", "links", "other");
+}
+
+export function decodeRecall(answer) {
+  const body = readObject(answer);
+  const found = {
+    notes: listOf(body, "notes", isObject).map(noteOf),
+    more: field(body, "more", isCount),
+    fromOthers: field(body, "from_others", isCount),
+    other: others(body, "notes", "more", "from_others"),
+  };
+  return hide(found, "notes", "other");
 }
 
 export function decodeHistory(answer, collection) {

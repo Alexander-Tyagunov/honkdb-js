@@ -116,6 +116,14 @@ export class RolesCanUseError extends RequestError {
 }
 
 /**
+ * The memory already has another note with this topic, so nothing was saved. The error does not
+ * have the note. Read it with `recall`, and decide if a new one replaces it.
+ */
+export class NoteExistsError extends RequestError {
+  static defaultCode = "note_exists";
+}
+
+/**
  * Another program changed the record after the read, so the server saved nothing. The values in
  * `expected` are not those of the record any more. Read the record again before you decide what to
  * write. The error has no values.

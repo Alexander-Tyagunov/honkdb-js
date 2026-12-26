@@ -39,6 +39,31 @@ const BODIES = {
   },
   uploadFile: { committed: true, change: 1 },
   backup: { file: "x", records: 1 },
+  remember: {
+    committed: true,
+    inserted_ids: [],
+    notes: [{ id: "1", version: 1, changed: true }],
+  },
+  forget: { committed: true, inserted_ids: [] },
+  recall: {
+    notes: [
+      {
+        id: "1",
+        topic: "a",
+        text: "b",
+        by: "c",
+        role: "read",
+        version: 1,
+        created: "x",
+        updated: "x",
+        about: "x",
+        pinned: true,
+        links: ["2"],
+      },
+    ],
+    more: 0,
+    from_others: 0,
+  },
 };
 const ERROR = {
   error: { code: "busy", message: "x", hint: "x", position: 1, start: 0, end: 1 },
@@ -52,8 +77,11 @@ const CALLS = {
   uploadFile: (client) =>
     client.uploadFile("orders", 1, "f", { name: "x", content: new Uint8Array(1) }),
   backup: (client) => client.backup(),
+  remember: (client) => client.remember("a", "b"),
+  forget: (client) => client.forget(1, 1),
+  recall: (client) => client.recall(),
 };
-const WRITES = ["write", "uploadFile", "backup"];
+const WRITES = ["write", "uploadFile", "backup", "remember", "forget"];
 
 /** Gives the value with each wrong value in each place, and without each member. */
 function* changed(value) {

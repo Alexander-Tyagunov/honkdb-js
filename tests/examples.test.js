@@ -15,6 +15,7 @@ import { request as send } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
 
+import { Client } from "../src/index.js";
 import { PACKAGE, run } from "./programs.js";
 import {
   answer,
@@ -35,6 +36,8 @@ const ROLES = {
   "edit.js": "write",
   "errors.js": "read",
   "files.js": "write",
+  "memory-links.js": "write",
+  "memory.js": "write",
   "query.js": "read",
   "rename-field.js": "write",
   "replace-file.js": "write",
@@ -185,6 +188,30 @@ test("new fields need a person", async (t) => {
     else assert.match(output, /saved$/);
     assert.deepEqual([server.requests.length, code], problem ? [1, 1] : [2, 0], stderr);
   }
+});
+
+test("the memory for agents", async (t) => {
+  const server = await realServer(t, { content: "demo" });
+  const token = await server.addToken("agent", "write");
+  const folder = projectFor(t);
+  const run = (name, url = server.url) => runExample(folder, name, url, { LOBSTER_TOKEN: token });
+  assert.match((await run("memory.js")).stderr, /not_allowed/);
+  const client = new Client(server.url, server.token);
+  t.after(() => client.close());
+  await client.write([{ op: "create_memory" }]);
+  const other = new Client(server.url, token);
+  t.after(() => other.close());
+  for (const name of ["memory.js", "memory-links.js"]) {
+    const { output, stderr } = await run(name);
+    assert.equal(output, answerIn(GUIDE, name), stderr);
+  }
+  const [note] = (await other.recall({ topic: "bakery" })).notes;
+  await other.remember("bakery", "It is closed.", { replaces: note.version });
+  const second = await run("memory.js");
+  assert.match(second.stderr, /^Another note is there/);
+  assert.equal(second.code, 1);
+  const silent = await falseServer(t, () => null);
+  assert.match((await run("memory.js", silent.url)).stderr, /read the topic with recall first/);
 });
 
 test("a write without an answer", async (t) => {

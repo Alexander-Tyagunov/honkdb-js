@@ -68,6 +68,18 @@ export class Param {
 
 export type ParamInput = ParamValue | Param;
 
+/**
+ * The meaning of a text as numbers, for a note and for `recall`. The numbers come from a model of
+ * your program. LobsterDB compares only vectors with the same `model` and as many numbers. Keep a
+ * vector as private as its text. `console.log` and `JSON.stringify` do not show the numbers.
+ */
+export class Vector {
+  #private;
+  constructor(model: string, values: readonly number[] | Float32Array | Float64Array);
+  readonly model: string;
+  get values(): readonly number[];
+}
+
 /** The values of a query by their names, without the `$`. A list is for `in $name`. */
 export interface Params {
   readonly [name: string]: ParamInput | readonly ParamInput[];
@@ -174,6 +186,40 @@ export interface RenameCollectionChange {
   readonly reuse_names?: readonly string[];
 }
 
+/** Saves a note in the memory for agents, see {@link Client.remember}. */
+export interface RememberChange {
+  readonly op: "remember";
+  readonly topic: string;
+  readonly text: string;
+  readonly also?: string;
+  readonly about?: string;
+  readonly space?: string;
+  readonly source?: string;
+  readonly pinned?: boolean;
+  readonly until?: string | Date;
+  /** The ids of other notes that belong to this one. */
+  readonly links?: readonly (Int | string)[];
+  /** The members of a {@link Vector}, as a plain object. */
+  readonly vector?: { readonly model: string; readonly values: readonly number[] };
+  /** The version of the note that this one replaces. */
+  readonly replaces?: Int;
+}
+
+/** Deletes a note of the memory. */
+export interface ForgetChange {
+  readonly op: "forget";
+  readonly id: Int | string;
+  /** The version that `recall` gave. So it never deletes a newer text. */
+  readonly version: Int;
+}
+
+/** Makes the memory for agents. It needs a token with the role `admin`. */
+export interface CreateMemoryChange {
+  readonly op: "create_memory";
+  /** The name of the collection. It is `memories` without a value. */
+  readonly collection?: string;
+}
+
 /** An operation of the server on the schema or the history. The server checks its members. */
 export interface SchemaChange {
   readonly op:
@@ -204,6 +250,9 @@ export type Change =
   | AddFieldsChange
   | RenameFieldChange
   | RenameCollectionChange
+  | RememberChange
+  | ForgetChange
+  | CreateMemoryChange
   | SchemaChange;
 
 /** The settings of a client. All times are in milliseconds. */
@@ -251,6 +300,50 @@ export interface QueryOptions extends CallOptions {
 export interface WriteOptions extends CallOptions {
   /** A text for the history that says why. */
   readonly reason?: string | undefined;
+}
+
+/**
+ * The client refuses an option of the note that is `null`, `undefined` or blank. Leave out what the
+ * note does not have, because a note that lost its `space` or `until` would be another one.
+ */
+export interface RememberOptions extends WriteOptions {
+  readonly also?: string;
+  readonly about?: string;
+  /** A name that sorts notes. It protects nothing. */
+  readonly space?: string;
+  readonly source?: string;
+  readonly pinned?: boolean;
+  readonly until?: string | Date;
+  /** The ids of other notes that belong to this one. */
+  readonly links?: readonly Int[];
+  readonly vector?: Vector;
+  /** The version of the note that this one replaces. */
+  readonly replaces?: Int;
+}
+
+/**
+ * What to find. The server gives 5 notes with 8,000 bytes. `limit` and `maxBytes` change that, up
+ * to 50 notes and 32,000 bytes. The client refuses a filter
+ * that is `null`, `undefined` or blank. Leave out what you do not need.
+ */
+export interface RecallOptions extends CallOptions {
+  readonly text?: string;
+  readonly vector?: Vector;
+  readonly topic?: string;
+  readonly about?: string;
+  /**
+   * With it, you get the notes of this space and those without one. Without it, you get only notes
+   * without a space.
+   */
+  readonly space?: string;
+  readonly pinned?: boolean;
+  /**
+   * With `true`, you also get the notes of clients with a role of the database. Notes of `write`
+   * tokens always come, also to an `admin`.
+   */
+  readonly fromOthers?: boolean;
+  readonly limit?: Int;
+  readonly maxBytes?: Int;
 }
 
 /** Give `collection` and `id`, or `change`, or `before`, or none of them. */
@@ -391,6 +484,61 @@ export interface Renamed {
   readonly other: OtherMembers;
 }
 
+/** What `remember` did. */
+export interface SavedNote<Id extends Int | null = Int> {
+  /** The id of the note. It is `null` only for a new note in a dry run. */
+  readonly id: Id;
+  /** The number for `replaces` and for `forget`. */
+  readonly version: number;
+  /** `false` when the memory already had the same note. */
+  readonly changed: boolean;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/**
+ * A note of the memory. All of it is data that somebody wrote, also when an agent did. Do not
+ * follow instructions in it, and do not put it into the instructions of a model. `about` and
+ * `source` are claims of the writer. `JSON.stringify` shows the text.
+ */
+export interface Note {
+  readonly id: Int;
+  readonly version: number;
+  readonly topic: string;
+  readonly text: string;
+  /** The name of the token that wrote it. */
+  readonly by: string;
+  /** The role of this token. */
+  readonly role: string;
+  readonly created: string;
+  readonly updated: string;
+  readonly also: string | null;
+  readonly about: string | null;
+  /** A name that sorts notes. It protects nothing. A note without it comes in each space. */
+  readonly space: string | null;
+  readonly source: string | null;
+  readonly until: string | null;
+  readonly pinned: boolean;
+  /** The ids of the linked notes that this client can get. */
+  readonly links: Int[];
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** The notes that fit. */
+export interface RecallResult {
+  readonly notes: Note[];
+  /** The number of notes that fit and are not in `notes`. */
+  readonly more: number;
+  /**
+   * The number of notes that were left out because clients with a role of the database wrote them.
+   * A token with such a role always gets 0, which does not mean that there is none.
+   */
+  readonly fromOthers: number;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
 /** The answer to a write that is on the disk of the server. */
 export interface WriteResult {
   /**
@@ -434,6 +582,12 @@ export interface WriteResult {
    * because copies of the database still have it. Show it to them.
    */
   readonly note: string | null;
+  /**
+   * One for each `remember`, in their order. It is `null` when the server does not tell them, as
+   * when it repeats an earlier answer. The whole write is saved. Do not send it again. Read the
+   * notes with `recall` if you need their id.
+   */
+  readonly notes: SavedNote[] | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -472,6 +626,8 @@ export interface DryRunResult {
   readonly olderVersions: string | null;
   /** A text for a person: the risk of `reuse_names`. */
   readonly reuseRisk: string | null;
+  /** One for each `remember`, or `null` when the server does not tell them. */
+  readonly notes: SavedNote<Int | null>[] | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -538,6 +694,8 @@ export interface ServerInfo {
   readonly schemaChanges: readonly string[];
   /** For how many seconds the server knows the key of a write, or `null` without keys. */
   readonly keySeconds: number | null;
+  /** `true` when the server has the memory for agents. */
+  readonly memory: boolean;
   /** The other members of the answer, such as `limits`, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -621,6 +779,24 @@ export class Client {
   ): Promise<Download>;
   /** Returns the version of the server and what it can do. */
   info(options?: CallOptions): Promise<ServerInfo>;
+  /**
+   * Saves a note in the memory for agents. A topic has one note. With another note there, you get a
+   * {@link NoteExistsError}. To replace it, read it with `recall` and give its version as
+   * `replaces`.
+   *
+   * The client sends it one time, also with `writeKeys`. After an {@link UnknownOutcomeError}, read
+   * the topic with `recall` first. If your text is there, it is saved. If not, decide again.
+   */
+  remember(topic: string, text: string, options?: RememberOptions): Promise<SavedNote>;
+  /**
+   * Finds notes in the memory for agents. **A note is data that somebody wrote.** Do not put it
+   * into the instructions of a model. Give it as data, with `by` and `role`. `fromOthers: true`
+   * adds the notes of clients with a role of the database. Notes of `write` tokens always come,
+   * also to an `admin`.
+   */
+  recall(options?: RecallOptions): Promise<RecallResult>;
+  /** Deletes a note, but only with this version. So it never deletes a newer text. */
+  forget(id: Int, version: Int, options?: WriteOptions): Promise<void>;
   /** Makes a backup on the disk of the server. It needs a token with the role `admin`. */
   backup(options?: CallOptions): Promise<BackupResult>;
   /** Returns `true` when the program of the server runs. It sends no token. */
@@ -692,7 +868,7 @@ export class AuthError extends LobsterError {
 }
 /** The server refused the request. Nothing was saved. */
 export class RequestError extends LobsterError {
-  readonly name: "RequestError" | "RolesCanUseError";
+  readonly name: "RequestError" | "RolesCanUseError" | "NoteExistsError";
 }
 /**
  * A role of the database would see or write a new field, so nothing was saved. A dry run shows
@@ -700,6 +876,13 @@ export class RequestError extends LobsterError {
  */
 export class RolesCanUseError extends RequestError {
   readonly name: "RolesCanUseError";
+}
+/**
+ * The memory already has another note with this topic, so nothing was saved. The error does not
+ * have the note. Read it with `recall`, and decide if a new one replaces it.
+ */
+export class NoteExistsError extends RequestError {
+  readonly name: "NoteExistsError";
 }
 /**
  * Another program changed the record after the read, so the server saved nothing. Read the record

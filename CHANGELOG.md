@@ -33,5 +33,9 @@
   with `writeKeys`.
 - The results have the members of an answer that the client does not read in `other`.
 - A number of a type that the client does not know is a value, as in a `json` field. Before, it was a `ProtocolError`.
-- After `write`, `edit`, `uploadFile` or `backup`, an error with a code that the client does not know is an
-  `UnknownOutcomeError`, with the code in `reason`.
+- After `write`, `edit`, `uploadFile`, `backup`, `remember` or `forget`, an error with a code that the client does not
+  know is an `UnknownOutcomeError`, with the code in `reason`.
+- `remember`, `recall` and `forget` are for the memory for agents, which is a draft in LobsterDB. A note can have
+  `links` to other notes and a `Vector`. `write` and `dryRun` take the operations `remember`, `forget` and
+  `create_memory`, and their results have `notes`. `NoteExistsError` tells that another note has the same topic. `info`
+  tells in `memory` if the server can have one.

@@ -2,7 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { Call, SAVED } from "./call.js";
+import { Call, SAVED, isOfThisApi } from "./call.js";
 import { clocks, isOver } from "./clocks.js";
 import { readServerError, requestIdOf } from "./decode.js";
 import {
@@ -110,6 +110,10 @@ export class KeyedWrite extends Call {
     return super.isLate;
   }
 
+  get hasKey() {
+    return this.#key !== null;
+  }
+
   finish(answer) {
     this.#checkSaved(answer);
     // Any other error of a later try says nothing about the first one.
@@ -119,8 +123,8 @@ export class KeyedWrite extends Call {
 
   /** Does the server say that an earlier try saved the write? It knows it only by the key. */
   #checkSaved(answer) {
-    const { status, headers } = answer;
-    if (!this.#key || status !== 409 || !headers.has("lobster-api-version")) return;
+    const { status } = answer;
+    if (!this.#key || status !== 409 || !isOfThisApi(answer)) return;
     const { code, message } = readServerError(answer);
     if (code !== SAVED) return;
     throw new SavedAnswerUnavailableError(null, {

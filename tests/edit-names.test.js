@@ -21,14 +21,14 @@ const OTHERS = textsOf([
   ...[0x202e, 0x2030, 0x205e, 0x2060, 0x2fff, 0x3001, 0xd7ff, 0xe000, 0xfeff, 0xff0c, 0x1f600],
 ]);
 const SIGNS = textsOf(range(0, 127)).filter((one) => !/[A-Za-z0-9_]/.test(one));
-// A field can have each of these names. Some are words of the language in another letter case.
+// A field can have each of these names. Some are words of the language in another place.
 // The last two look like such a word, but have a letter outside ASCII.
 const FIELDS = [
-  ..."a b customer ID Id And OR In IN Contains Starts_With Desc from select where as of".split(" "),
+  ..."a b customer ID Id Matches matches asc has from select where as of".split(" "),
   ..."agg count take Total total _ _1 größe GRÖSSE 名前 x² İn nuſſ constructor".split(" "),
   ...["é".repeat(50), "a".repeat(100), "__proto__", "toString", "fal\u017fe", "\uff54rue"],
 ];
-const COLLECTIONS = "Where As In And ID größe fro\uff4d a \u017felect".split(" ");
+const COLLECTIONS = "Where As ID größe fro\uff4d a \u017felect".split(" ");
 const REFUSED = "not Not NOT true TRUE tRue false False null NULL".split(" ");
 const never = () => assert.fail("the function must not run");
 

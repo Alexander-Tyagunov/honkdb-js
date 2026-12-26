@@ -148,7 +148,7 @@ export function plainValue(value) {
 }
 
 /**
- * Returns a copy with only values that JSON has, or throws. `nullable` is the name of a member of a
+ * Returns a copy with only values that JSON has, or throws. `nullable` finds a member of a
  * change. There, `undefined` becomes `null`, so that a later check can name the change.
  */
 function forJson(value, depth, nullable) {
@@ -180,7 +180,7 @@ function forJson(value, depth, nullable) {
       for (const name of Object.keys(value)) {
         if (!name.isWellFormed()) throw new TypeError();
         const part = value[name];
-        const isNull = part === undefined && name === nullable && depth === CHANGE;
+        const isNull = part === undefined && depth === CHANGE && nullable(name, value);
         copy[name] = isNull ? null : forJson(part, depth + 1, nullable);
       }
       return copy;
@@ -193,7 +193,7 @@ function forJson(value, depth, nullable) {
  * Copies a value of the caller, and reads each part of it one time. A getter could give another
  * value the second time, so the checks and the request must both use this copy.
  */
-export function copyOf(operation, value, depth = 0, nullable = null) {
+export function copyOf(operation, value, depth = 0, nullable = () => false) {
   let copy;
   try {
     copy = forJson(value, depth, nullable);

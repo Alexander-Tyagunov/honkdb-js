@@ -26,7 +26,11 @@ const refusal = (status, code) => answer({ error: { code, message: MARKER } }, s
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const isWrite = (request) => request.startsWith("POST /v1/write ");
 const send = async (t, name, body, change, more = []) => {
-  const client = clientFor(t, await falseServer(t, answer(body, 200, more)));
+  const data = answer(body, 200, more);
+  // The server knows a write again only by its key.
+  const info = answer({ version: "9", idempotency: { seconds: 3600 } });
+  const server = await falseServer(t, (request) => (request.startsWith("GET ") ? info : data));
+  const client = clientFor(t, server, { writeKeys: more.length > 0 });
   return client[name]([{ op: "keep_history" }, change]);
 };
 
