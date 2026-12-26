@@ -256,6 +256,82 @@ saved
 - `schemaChanges` in the answer of `db.info()` has the operations of this kind that the server knows. It is empty for an
   older server, which refuses `add_fields` with the code `invalid_request` and saves nothing.
 
+### Rename a field or a collection
+
+`rename_field` and `rename_collection` are operations for `write` and `dryRun`. No record changes. The server writes the
+new name into links, unique groups and saved rules. **This example renames the field of the example above.** It saves
+only when you add the word `save`:
+
+```js
+import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+
+const change = { op: "rename_field", collection: "customers", field: "language", to: "speaks" };
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const { renamed, outside, olderVersions } = await db.dryRun([change]);
+  if (!renamed?.length) {
+    console.error("The server does not tell the new name: ask a person");
+    process.exitCode = 1;
+  } else {
+    for (const { collection, field, to, rulesChanged, linksChanged } of renamed) {
+      console.log(field, "becomes", to, "in", collection);
+      console.log("changed rules:", rulesChanged, "and links:", linksChanged);
+    }
+    // Texts for a person: what keeps the old name, and which versions cannot open the file.
+    for (const text of [outside, olderVersions]) if (text) console.log(text);
+    if (process.argv[2] === "save") {
+      await db.write([change], { reason: "a better name" });
+      console.log("saved");
+    } else {
+      console.log("Nothing is saved yet. To save it, add the word save");
+    }
+  }
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  const isOpen = error instanceof UnknownOutcomeError;
+  const open = "Saved or not: look before you send it again";
+  console.error(isOpen ? open : `Not saved: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+language becomes speaks in customers
+changed rules: 0 and links: 0
+names outside the database do not change: ...
+this is the first rename or removal of a field or collection in the file. ...
+Nothing is saved yet. To save it, add the word save
+```
+
+For a collection:
+
+```json
+{"op": "rename_collection", "collection": "customers", "to": "clients"}
+```
+
+- **Show `outside` to a person before you save.** Programs, saved queries and exports outside of the database keep the
+  old name. A request with the old name then fails with the code `unknown_name`, also a query with `as of`.
+- **`olderVersions` is there when older versions of LobsterDB cannot open the file after this change.** It comes with
+  the first rename in a file. Make a backup before it if you perhaps need such a version again.
+- There is no undo of a rename. Send a second one with the names the other way round.
+- `renamed` has one entry for each new name, in the dry run and after the write. `rulesChanged` and `linksChanged` are
+  numbers. Only a token with the role `admin` gets the names in `rules`. `rolesNotChanged` has the roles that keep their
+  old text, because their rule does not work: a person must look at them. `null` means "not told" for each list, and
+  `renamed` is `null` after a lost answer that the server repeats.
+- The file keeps the old names. Another field or collection cannot get one, and the code is then `name_retired`. An
+  admin can permit it with `reuse_names`, a list of these names in the operation. A program that still uses the old name
+  would then read and write other data. The client never adds this member and refuses an empty list, and a program or an
+  agent must not add it without a person. The dry run has the text `reuseRisk` for this person.
+- When the rename changes a role, a trigger or a scheduled action, only a token with the role `admin` can do it. Others
+  get an `AuthError` with the code `owner_only`, and nothing is saved.
+- `rolesChanged` of a dry run names the roles that could show something else after the change, for an admin.
+
+**Undo and purge.** After an `undo` of a change that also changed the schema, `schemaKept` is `true`: the records have
+their earlier values, and for example a new field stays. After `purge` or `remove_history`, `note` has a text with the
+next steps, because copies of the database still have the data. Show it to the person who erases the data.
+
 ### Compare the old values yourself
 
 An `update` or a `delete` in `write` can have `expected`: the values that you read before. When one of them is different
@@ -331,7 +407,7 @@ the same bytes with the same key again, and the server saves them one time. The 
 write can be saved twice.
 
 ```js
-import { Client, UnknownOutcomeError } from "lobsterdb";
+import { Client, SavedAnswerUnavailableError, UnknownOutcomeError } from "lobsterdb";
 
 const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
 const options = { writeKeys: true };
@@ -340,8 +416,13 @@ try {
   const saved = await db.write(changes);
   console.log(saved.replayed ? "saved, and the answer came again" : "saved");
 } catch (error) {
-  if (!(error instanceof UnknownOutcomeError)) throw error;
-  console.log("Saved or not: look before you send it again");
+  if (error instanceof SavedAnswerUnavailableError) {
+    console.log("Saved, but without an answer: do not send it again");
+  } else if (error instanceof UnknownOutcomeError) {
+    console.log("Saved or not: look before you send it again");
+  } else {
+    throw error;
+  }
 } finally {
   await db.close();
 }
@@ -357,7 +438,12 @@ not with a slow server: when the time is over, you get an `UnknownOutcomeError`.
 there is no new try.
 
 - **After an `UnknownOutcomeError`, look at the data first.** A new call has a new key, so the server saves it again.
-  After a lost answer, each end that is not a success is this error.
+  After a lost answer, each other end that is not a success is this error.
+- **A `SavedAnswerUnavailableError` means that the write is saved.** Do not send it again. An earlier try saved it, and
+  since then the token lost a right that the answer needs. Without its complete role, the token cannot ask about keys
+  any more, and you get an `UnknownOutcomeError`. The error comes only with keys, and it is no `UnknownOutcomeError` and
+  no `RequestError`. Look for it before you catch each `LobsterError` as "not saved". `edit` ends with it too, and does
+  not run your function again.
 - `replayed` is `true` when an earlier try had already saved the changes. The answer then has no `defaults` and no
   `triggers`, and `defaultsComplete` is `false`. An entry of `insertedIds` can be `null`, which means that the server
   gives no id for this record. The record is saved.
@@ -498,6 +584,7 @@ Each error of the client is a `LobsterError`.
 | `ServerError` | the server failed. For a write, this is only a full disk | no |
 | `ProtocolError` | the answer is not one of this API, not one to this request, or too large | no |
 | `UnknownOutcomeError` | a write was sent, and there is no clear answer, or one with a code that the client does not know | **yes** |
+| `SavedAnswerUnavailableError` | an earlier try of the write is saved, but the server cannot show its answer. Do not send it again | **it is saved** |
 
 ```js
 import { AuthError, BusyError, Client, LobsterError } from "lobsterdb";

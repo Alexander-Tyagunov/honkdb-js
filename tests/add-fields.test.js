@@ -258,7 +258,7 @@ test("an unknown code after a write is an unknown outcome", async (t) => {
   const isRead = (request) => request.includes(" /v1/query ");
   const isWrite = (request) => !isRead(request) && !request.startsWith("GET");
   const statuses = [400, 401, 403, 408, 409, 413, 422, 429, 500, 503, 507];
-  const errors = [...statuses.map((status) => [status, "new_code"]), [409, "name_retired"]];
+  const errors = statuses.map((status) => [status, "new_code"]);
   for (const [status, code] of errors) {
     for (const writeKeys of [false, true]) {
       for (const [name, call] of Object.entries(calls)) {
@@ -295,8 +295,8 @@ test("an error of a write that does not say enough is an unknown outcome", async
 
 test("an unknown code without a write is a plain error", async (t) => {
   for (const call of [(one) => one.query("things"), (one) => one.dryRun([NOTE])]) {
-    const client = clientFor(t, await falseServer(t, refusal(409, "name_retired")));
-    const error = await fails(sdk.RequestError, () => call(client), "name_retired");
+    const client = clientFor(t, await falseServer(t, refusal(409, "new_code")));
+    const error = await fails(sdk.RequestError, () => call(client), "new_code");
     assert.deepEqual([error.constructor, error.detail], [sdk.RequestError, null]);
   }
 });
@@ -306,7 +306,7 @@ test("an unknown code after a lost answer is an unknown outcome", async (t) => {
   const server = await falseServer(t, (request) => {
     if (!isWrite(request)) return answer({ version: "9", idempotency: { seconds: 3600 } });
     if (server.requests.filter(isWrite).length === 1) return null;
-    return refusal(409, "saved_answer_unavailable");
+    return refusal(409, "new_code");
   });
   const client = clientFor(t, server, { writeKeys: true });
   const error = await fails(sdk.UnknownOutcomeError, () => client.write([NOTE]));
@@ -317,7 +317,8 @@ test("an unknown code after a lost answer is an unknown outcome", async (t) => {
 test("what the server says about itself", async (t) => {
   const info = await clientFor(t, await realServer(t)).info();
   assert.match(info.version, /^\d+\.\d+\.\d+/);
-  assert.deepEqual([info.schemaChanges, info.keySeconds], [["add_fields"], 3600]);
+  const changes = ["add_fields", "rename_field", "rename_collection"];
+  assert.deepEqual([info.schemaChanges, info.keySeconds], [changes, 3600]);
   assert.equal(info.other.limits.file_bytes, 25 << 20);
   const send = async (body) => clientFor(t, await falseServer(t, answer(body))).info();
   // An older server has only some of them, and a later one can have more operations.

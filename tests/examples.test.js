@@ -36,6 +36,7 @@ const ROLES = {
   "errors.js": "read",
   "files.js": "write",
   "query.js": "read",
+  "rename-field.js": "write",
   "replace-file.js": "write",
   // Its test run needs a token that can write.
   "typed.ts": "write",
@@ -63,11 +64,11 @@ function projectFor(t) {
   return folder;
 }
 
-async function runExample(folder, name, url, variables) {
+async function runExample(folder, name, url, variables, more = []) {
   const parts = textOf(name).split(/"https?:\/\/[^"]+"/);
   assert.equal(parts.length, 2, name);
   writeFileSync(join(folder, name), parts.join(`"${url}"`));
-  const { stdout, stderr, code } = await run("node", [name], { cwd: folder, variables });
+  const { stdout, stderr, code } = await run("node", [name, ...more], { cwd: folder, variables });
   return { output: stdout.trim(), stderr, code };
 }
 
@@ -119,13 +120,21 @@ test("the answers are those of the guide", async (t) => {
     read: await server.addToken("reader", "read"),
     write: await server.addToken("writer", "write"),
   };
-  const start = (name, role = ROLES[name]) =>
-    runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] });
+  const start = (name, role = ROLES[name], more = []) =>
+    runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] }, more);
   const reads = ["query.js", "errors.js", "typed.ts"];
   for (const name of [...reads, "edit.js", "write.js", "add-fields.js"]) {
     const { output, stderr } = await start(name);
     assert.equal(output, answerIn(GUIDE, name), stderr);
   }
+  // The texts for a person can change, so the test compares the other lines.
+  const shown = answerIn(GUIDE, "rename-field.js").split("\n");
+  const tried = await start("rename-field.js");
+  const lines = tried.output.split("\n");
+  assert.equal(lines.length, shown.length, tried.stderr);
+  for (const at of [0, 1, -1]) assert.equal(lines.at(at), shown.at(at));
+  const renamed = await start("rename-field.js", "write", ["save"]);
+  assert.equal(renamed.output.split("\n").at(-1), "saved", renamed.stderr);
   const made = await start("create-collection.js");
   assert.deepEqual([made.output, made.code], ["", 0], made.stderr);
   const file = await start("files.js");

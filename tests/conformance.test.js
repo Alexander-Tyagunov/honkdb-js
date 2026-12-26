@@ -21,6 +21,12 @@ const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split("
 const OTHER_PATHS = "/v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
 // The cases of these files need requests that the client cannot send, such as a load.
 const OTHER_FILES = ["export", "hidden_schema", "labels", "load", "repeat", "schema"];
+// Later cases need these changes, which have a key.
+const CHANGES = [
+  "add fields: a fill",
+  "rename: a field, and a record with the new name",
+  "rename: a write before the next renames",
+];
 // What the client fills in when the server leaves it out.
 const EMPTY = { types: {}, defaults: [], triggers: [], defaults_complete: true };
 
@@ -181,6 +187,26 @@ function ofAdded({ addedFields, secondLinks }) {
   return body;
 }
 
+/** The new names, and the texts for a person. */
+function ofRenamed(result) {
+  const { renamed, schemaKept, note, rolesChanged, outside, olderVersions, reuseRisk } = result;
+  const body = { note, roles_changed: rolesChanged, outside, older_versions: olderVersions };
+  body.reuse_risk = reuseRisk;
+  if (schemaKept) body.schema_kept = true;
+  if (renamed?.length) {
+    body.renamed = renamed.map(({ rulesChanged, linksChanged, rolesNotChanged, ...more }) => ({
+      ...withOthers({
+        ...more,
+        rules_changed: rulesChanged,
+        links_changed: linksChanged,
+        roles_not_changed: rolesNotChanged,
+      }),
+      field: more.field,
+    }));
+  }
+  return Object.fromEntries(Object.entries(body).filter(([, value]) => (value ?? null) !== null));
+}
+
 function ofQuery({ columns, types, rows, stats, other }) {
   const { elapsedUs, ...more } = stats;
   return {
@@ -214,6 +240,7 @@ function ofWrite(result) {
   const { insertedIds, change, types, defaults, defaultsComplete, triggers, other } = result;
   return {
     ...ofAdded(result),
+    ...ofRenamed(result),
     ...other,
     ...ofChange(change),
     inserted_ids: insertedIds.map((id) => textOf(id, "int")),
@@ -226,7 +253,8 @@ function ofWrite(result) {
 
 function ofDryRun({ types, records, more, triggers, other, ...added }) {
   const body = { types, records: ofEntries(records, types), more, triggers };
-  return { ...body, ...ofAdded(added), ...other, committed: false, dry_run: true };
+  const names = { ...ofAdded(added), ...ofRenamed(added), ...other };
+  return { ...body, ...names, committed: false, dry_run: true };
 }
 
 function ofHistory({ types, entries, more, other }) {
@@ -273,7 +301,7 @@ function filled(body) {
 function hasPath(body, path) {
   let part = body;
   for (const name of path.split(".")) {
-    if (!isObject(part) || !Object.hasOwn(part, name)) return false;
+    if (part === null || typeof part !== "object" || !Object.hasOwn(part, name)) return false;
     part = part[name];
   }
   return true;
@@ -351,8 +379,8 @@ function prepare(source, clientOf) {
     source.json = JSON.parse(texts.join(""));
     source.headers = [];
   }
-  if (source.name === "add fields: a fill") {
-    // Later cases need this change. The client selects its keys itself.
+  if (CHANGES.includes(source.name)) {
+    // The client selects its keys itself.
     source.headers = source.headers.filter(([name]) => name !== "Idempotency-Key");
   }
   // First the token, which takes its header out of the case.

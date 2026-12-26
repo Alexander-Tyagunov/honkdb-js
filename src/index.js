@@ -14,6 +14,7 @@ export {
   RequestError,
   RequestTimeout,
   RolesCanUseError,
+  SavedAnswerUnavailableError,
   ServerError,
   ServerMessage,
   UnknownOutcomeError,

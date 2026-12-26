@@ -41,6 +41,8 @@ export async function good(): Promise<void> {
     { op: "remove_history" },
     { op: "add_fields", collection: "a", fields: [{ name: "m", type: "string", unique: true }] },
     { op: "add_fields", collection: "a", fields: [], fill: { m: 1n }, roles_can_use: true },
+    { op: "rename_field", collection: "a", field: "m", to: "k" },
+    { op: "rename_collection", collection: "a", to: "b", reuse_names: ["b"] },
   ];
   const saved = await client.write(changes, { reason: "x", timeout: 5, signal });
   same<typeof saved.insertedIds, (number | bigint | null)[]>(true);
@@ -48,7 +50,13 @@ export async function good(): Promise<void> {
   same<typeof saved.change, number | null>(true);
   same<typeof saved.addedFields, sdk.AddedField[] | null>(true);
   same<typeof saved.secondLinks, sdk.SecondLink[] | null>(true);
+  same<typeof saved.renamed, sdk.Renamed[] | null>(true);
+  same<typeof saved.schemaKept, boolean | null>(true);
+  same<typeof saved.note, string | null>(true);
   const tried = await client.dryRun(changes);
+  same<typeof tried.outside, string | null>(true);
+  same<typeof tried.rolesChanged, readonly string[] | null>(true);
+  same<sdk.Renamed["field"], string | null>(true);
   same<typeof tried.addedFields, sdk.AddedField[] | null>(true);
   same<sdk.AddedField["visibleToRoles"], readonly string[] | boolean | null>(true);
   same<typeof tried.other, sdk.OtherMembers>(true);
@@ -101,6 +109,7 @@ export function errors(error: unknown): string | null {
     sdk.RequestError,
     sdk.RequestTimeout,
     sdk.RolesCanUseError,
+    sdk.SavedAnswerUnavailableError,
     sdk.ServerError,
   ];
   return String(kinds.length);
@@ -113,6 +122,7 @@ export function kindOf(error: sdk.LobsterError): string {
   if (error instanceof sdk.RequestError) return "refused";
   if (error instanceof sdk.BusyError) return `busy ${error.code}`;
   if (error instanceof sdk.RequestAborted) return `stopped ${error.code}`;
+  if (error instanceof sdk.SavedAnswerUnavailableError) return "saved";
   if (error instanceof sdk.UnknownOutcomeError) return `open ${error.reason}`;
   if (error instanceof sdk.ProtocolError && error.code === "answer_too_large") return "less";
   return error.code;
@@ -147,6 +157,10 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "insert", collection: "products" }]);
   // @ts-expect-error A delete needs an id.
   await client.write([{ op: "delete", collection: "products" }]);
+  // @ts-expect-error A new name is necessary.
+  await client.write([{ op: "rename_field", collection: "a", field: "b" }]);
+  // @ts-expect-error The old names are a list.
+  await client.write([{ op: "rename_collection", collection: "a", to: "b", reuse_names: "b" }]);
   // @ts-expect-error There is no such operation.
   await client.write([{ op: "drop", collection: "products" }]);
   // @ts-expect-error A value must not be undefined.

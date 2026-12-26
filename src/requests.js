@@ -186,6 +186,15 @@ function problemOfFields(change) {
   );
 }
 
+/** Looks at `reuse_names`, in each operation. */
+function problemOfNames(change) {
+  if (change === null || typeof change !== "object" || !("reuse_names" in change)) return null;
+  const names = change.reuse_names;
+  const isList = Array.isArray(names) && names.length > 0;
+  if (isList && names.every((name) => typeof name === "string")) return null;
+  return "reuse_names must be a list with at least one name. To use no name again, leave it out";
+}
+
 function changesOf(operation, changes) {
   if (!Array.isArray(changes)) refuse(operation, "the changes must be a list of objects");
   const copy = copyOf(operation, changes, 1, "expected");
@@ -198,7 +207,7 @@ function changesOf(operation, changes) {
     );
   }
   copy.forEach((change, at) => {
-    const problem = problemOfFields(change);
+    const problem = problemOfFields(change) ?? problemOfNames(change);
     if (problem) refuse(operation, `in change ${at + 1}, ${problem}`);
   });
   if (copy.some(hasWrongId)) {
@@ -211,23 +220,24 @@ function changesOf(operation, changes) {
   return { changes: copy };
 }
 
-const addsFields = ({ changes }) => changes.some((change) => change?.op === "add_fields");
+/** The names of the operations. They tell which members the answer must have. */
+const operationsOf = ({ changes }) => new Set(changes.map((change) => change?.op));
 
 export function write(changes, { reason }, operation = "write") {
   const body = changesOf(operation, changes);
   if (reason !== undefined) body.reason = copyOf(operation, reason, 1);
   const data = writeCopy(operation, body);
   const more = { body: data, takesKey: true, ...ONCE };
-  const isAdding = addsFields(body);
-  const decodeAnswer = (answer) => decode.decodeWrite(answer, isAdding);
+  const sent = operationsOf(body);
+  const decodeAnswer = (answer) => decode.decodeWrite(answer, sent);
   return request(operation, "POST", "/v1/write", decodeAnswer, more);
 }
 
 export function dryRun(changes) {
   const copy = changesOf("dryRun", changes);
   const body = writeCopy("dryRun", { ...copy, dry_run: true });
-  const isAdding = addsFields(copy);
-  const decodeAnswer = (answer) => decode.decodeDryRun(answer, isAdding);
+  const sent = operationsOf(copy);
+  const decodeAnswer = (answer) => decode.decodeDryRun(answer, sent);
   // It saves nothing, but it goes to the address for writes. Only a read is sent again.
   return request("dryRun", "POST", "/v1/write", decodeAnswer, { body, canRetry: false });
 }
