@@ -85,6 +85,26 @@ export async function good(): Promise<void> {
   same<typeof pattern.column, sdk.PatternColumn | null>(true);
   same<sdk.PatternExample["stopsAt"], number | null>(true);
   await client.tryPattern("a", { collection: "a", field: "b" });
+  const rows = await client.export<{ id: number }>("a", { b: 1 }, { zone: "UTC", timeout: 5 });
+  for await (const row of rows) same<typeof row, Value[]>(true);
+  for await (const row of rows.records()) same<typeof row, { id: number }>(true);
+  await rows.close();
+  await using more = await client.export("a");
+  same<typeof more.columns, readonly string[]>(true);
+  const people = [
+    { op: "insert", collection: "a", ref: "b", record: { c: 1 } },
+    { op: "insert", collection: "a", record: { d: new sdk.Ref("b") } },
+  ] as const;
+  const create = { collection: "a", fields: [{ name: "c", type: "int" }] };
+  const loaded = await client.load(people, { create, reason: "x", signal });
+  same<typeof loaded.refs, ReadonlyMap<string, sdk.Int> | null>(true);
+  same<typeof loaded.inserted, number>(true);
+  const checked = await client.dryRunLoad(people, { create });
+  same<typeof checked.rolesChanged, readonly string[] | null>(true);
+  const schema = await client.schema({ timeout: 5 });
+  same<typeof schema.history, sdk.SchemaHistory | null>(true);
+  same<sdk.SchemaField["default"], sdk.Json>(true);
+  same<sdk.ServerInfo["loadBytes"], number | null>(true);
   same<void, Awaited<ReturnType<typeof client.forget>>>(true);
   await client.forget(kept.id, kept.version, { reason: "x" });
   const page = await client.history({ collection: "products", id: 1, limit: 5 });
@@ -186,6 +206,16 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "insert", collection: "products" }]);
   // @ts-expect-error A delete needs an id.
   await client.write([{ op: "delete", collection: "products" }]);
+  // @ts-expect-error An export has no limit for the rows.
+  await client.export("a", {}, { maxRows: 5 });
+  // @ts-expect-error A load has only inserts, updates and deletes.
+  await client.load([{ op: "undo", change: 1 }]);
+  // @ts-expect-error A collection that got lost must not be undefined.
+  await client.load([], { create: undefined });
+  // @ts-expect-error A dry run has no reason.
+  await client.dryRunLoad([], { reason: "x" });
+  // @ts-expect-error A label is a text.
+  new sdk.Ref(1);
   // @ts-expect-error A field needs its collection.
   await client.tryPattern("a", { field: "b" });
   // @ts-expect-error The name of the field must not be undefined.

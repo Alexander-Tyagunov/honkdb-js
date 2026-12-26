@@ -1,14 +1,15 @@
 // JSON in both directions, without the loss of a digit and without a silent change of a value.
 
 import { ConfigError, ProtocolError, tooLarge } from "./errors.js";
+import { Ref } from "./ref.js";
 
 // The most that LobsterDB sends: a JSON value can have 127 levels, and 4 more are around it.
 export const MAX_DEPTH = 131;
-export const MAX_REQUEST = 4 << 20;
+const MAX_REQUEST = 4 << 20;
 // The depth of a change in a request: the body is 0, and the list of the changes is 1.
 const CHANGE = 2;
 // A place in an answer that is not longer than this says if a value has the type json.
-const PLACE = 4;
+const PLACE = 5;
 const [QUOTE, ESCAPE, COMMA, OPEN_LIST, CLOSE_LIST, OPEN_OBJECT, CLOSE_OBJECT] =
   Buffer.from('"\\,[]{}');
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -31,7 +32,7 @@ function nameOf(data, start, end, hasEscape) {
  *
  * `JSON.parse` keeps the last of two equal names without a word. So this function adds the place of
  * each object with a repeated name to `repeats`: the names and positions that lead to the object,
- * but only the first four.
+ * but only the first five.
  */
 export function problemOf(data, maxValues, repeats = []) {
   const open = new Uint8Array(MAX_DEPTH);
@@ -174,6 +175,7 @@ function forJson(value, depth, nullable) {
       // An invalid date throws here.
       if (value instanceof Date) return Date.prototype.toISOString.call(value);
       const parent = Object.getPrototypeOf(value);
+      if (value instanceof Ref) return { ref: value.label };
       // Other objects, such as a Map, would become `{}`.
       if (parent !== null && Object.getPrototypeOf(parent) !== null) break;
       const copy = Object.create(null);
@@ -217,10 +219,10 @@ export function writeJson(operation, body) {
 }
 
 /** Writes a body that has only values of `copyOf`. */
-export function writeCopy(operation, copy) {
+export function writeCopy(operation, copy, what = "a request") {
   const data = Buffer.from(JSON.stringify(copy), "utf8");
   if (data.length > MAX_REQUEST) {
-    throw new ConfigError("too_large", { operation, detail: "a request can have 4 MiB" });
+    throw new ConfigError("too_large", { operation, detail: `${what} can have 4 MiB` });
   }
   return data;
 }

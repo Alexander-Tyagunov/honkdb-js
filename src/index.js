@@ -20,4 +20,6 @@ export {
   ServerMessage,
   UnknownOutcomeError,
 } from "./errors.js";
+export { Export } from "./export.js";
+export { Ref } from "./ref.js";
 export { NO_FILE, Param, Vector } from "./requests.js";

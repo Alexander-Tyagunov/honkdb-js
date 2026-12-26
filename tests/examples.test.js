@@ -35,12 +35,15 @@ const ROLES = {
   "create-collection.js": "write",
   "edit.js": "write",
   "errors.js": "read",
+  "export.js": "read",
   "files.js": "write",
+  "load.js": "write",
   "memory-links.js": "write",
   "memory.js": "write",
   "query.js": "read",
   "rename-field.js": "write",
   "replace-file.js": "write",
+  "schema.js": "read",
   "try-pattern.js": "read",
   // Its test run needs a token that can write.
   "typed.ts": "write",
@@ -126,8 +129,10 @@ test("the answers are those of the guide", async (t) => {
   };
   const start = (name, role = ROLES[name], more = []) =>
     runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] }, more);
-  const reads = ["query.js", "errors.js", "try-pattern.js", "typed.ts"];
-  for (const name of [...reads, "edit.js", "write.js", "add-fields.js"]) {
+  const reads = Object.keys(ROLES).filter(
+    (name) => ROLES[name] === "read" && name !== "connection.js",
+  );
+  for (const name of [...reads, "typed.ts", "edit.js", "write.js", "add-fields.js", "load.js"]) {
     const { output, stderr } = await start(name);
     assert.equal(output, answerIn(GUIDE, name), stderr);
   }

@@ -2,9 +2,12 @@
 
 import * as decode from "./decode.js";
 import { ConfigError } from "./errors.js";
+import { EXPORT_TIME, decodeExport } from "./export.js";
 import { copyOf, writeCopy, writeJson } from "./json.js";
 
 const MAX_FILE = 25 << 20;
+// No server takes more. It can have a smaller limit.
+const MAX_LOAD = 256 << 20;
 // The server stops at 16 MiB. The rest is for the end of the answer.
 const MAX_ANSWER = 17 << 20;
 const MAX_ID = (1n << 63n) - 1n;
@@ -15,6 +18,7 @@ const MEDIA_TYPE =
   /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:; ?charset=[A-Za-z0-9-]{1,40})?$/;
 export const PARAM_TYPE =
   /^(?:string|int|float|decimal|bool|date|timestamp|appointment|choice|money [A-Z]{3}|link .+)$/;
+const LINE_FEED = Buffer.from("\n");
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 
 function request(operation, method, path, decodeAnswer, more = {}) {
@@ -36,6 +40,10 @@ function request(operation, method, path, decodeAnswer, more = {}) {
     // A look at the server. It must show a stopped or a busy server at once.
     isLook: false,
     isFile: false,
+    // The program takes the rows one after the other, while the answer arrives.
+    isExport: false,
+    // The usual time limit, when it is another one than that of the client.
+    time: undefined,
     maxAnswer: MAX_ANSWER,
     ...more,
   };
@@ -136,11 +144,11 @@ function paramOf(value) {
     : undefined;
 }
 
-function paramsOf(params) {
+function paramsOf(operation, params) {
   const parent = params !== null && typeof params === "object" ? Object.getPrototypeOf(params) : 0;
   const names = parent === null || parent === Object.prototype ? Object.keys(params) : [""];
   if (!names.every((name) => NAME.test(name))) {
-    refuse("query", "params must be a plain object with the names, without the $");
+    refuse(operation, "params must be a plain object with the names, without the $");
   }
   const body = Object.create(null);
   for (const name of names) {
@@ -149,7 +157,7 @@ function paramsOf(params) {
     if (found === undefined || (Array.isArray(found) && found.includes(undefined))) {
       // The value stays out of the text. The name is from the program, not from its user.
       refuse(
-        "query",
+        operation,
         `the value of $${name} has no type of LobsterDB. A number must be finite, a whole number ` +
           "above 2^53 must be a bigint, a link has no sign and no zeros before it, and a list " +
           "has no lists in it",
@@ -160,12 +168,27 @@ function paramsOf(params) {
   return body;
 }
 
-export function query(text, params, { maxRows, zone }) {
-  if (typeof text !== "string") refuse("query", "the query must be a text");
+function queryOf(operation, text, params, zone) {
+  if (typeof text !== "string") refuse(operation, "the query must be a text");
   const body = { query: text };
-  if (params !== undefined) body.params = paramsOf(params);
-  if (maxRows !== undefined) body.max_rows = whole("query", maxRows, "maxRows", 0n);
+  if (params !== undefined) body.params = paramsOf(operation, params);
   if (zone !== undefined) body.zone = zone;
+  return body;
+}
+
+export function exportRows(text, params, { zone }) {
+  const body = writeJson("export", queryOf("export", text, params, zone));
+  const more = { body, isExport: true, time: EXPORT_TIME };
+  return request("export", "POST", "/v1/export", decodeExport, more);
+}
+
+export function schema() {
+  return request("schema", "GET", "/v1/schema", decode.decodeSchema);
+}
+
+export function query(text, params, { maxRows, zone }) {
+  const body = queryOf("query", text, params, zone);
+  if (maxRows !== undefined) body.max_rows = whole("query", maxRows, "maxRows", 0n);
   const json = writeJson("query", body);
   return request("query", "POST", "/v1/query", decode.decodeResult, { body: json });
 }
@@ -255,6 +278,11 @@ function isVersion(value) {
 function problemOf(change) {
   if (change?.op === "forget" && !isVersion(change.version)) return WRONG_VERSION;
   if (change?.op === "remember") return problemOfNote(change);
+  if (change?.op === "insert" && "ref" in change) {
+    // Without its label, no other change could have a link to the record.
+    const isLabel = typeof change.ref === "string" && !BLANK.test(change.ref);
+    return isLabel ? null : "ref must be a text that is not empty";
+  }
   if (change?.op !== "add_fields") return null;
   const { fields, fill } = change;
   if (Array.isArray(fields) && !fields.length) return "fields must have at least one field";
@@ -280,6 +308,7 @@ function problemOfNames(change) {
 /** Names the members of a change whose `undefined` gets an error of its own, as `null`. */
 function isLost(name, { op }) {
   if (op === "remember") return name === "replaces" || OPTIONS_OF_NOTE.includes(name);
+  if (op === "insert" && name === "ref") return true;
   return name === "expected" || (op === "forget" && name === "version");
 }
 
@@ -328,6 +357,58 @@ export function dryRun(changes) {
   const decodeAnswer = (answer) => decode.decodeDryRun(answer, sent);
   // It saves nothing, but it goes to the address for writes. Only a read is sent again.
   return request("dryRun", "POST", "/v1/write", decodeAnswer, { body, canRetry: false });
+}
+
+export function load(changes, { create, reason }, hasCreate) {
+  const head = reason === undefined ? {} : { reason: copyOf("load", reason, 1) };
+  const { sent, labels, body } = loadOf("load", changes, create, hasCreate, head);
+  const decodeAnswer = (answer) => decode.decodeLoad(answer, sent, labels);
+  return request("load", "POST", "/v1/load", decodeAnswer, { ...body, takesKey: true, ...ONCE });
+}
+
+export function dryRunLoad(changes, { create }, hasCreate) {
+  const { sent, body } = loadOf("dryRunLoad", changes, create, hasCreate, { dry_run: true });
+  const decodeAnswer = (answer) => decode.decodeLoadDryRun(answer, sent);
+  return request("dryRunLoad", "POST", "/v1/load", decodeAnswer, { ...body, canRetry: false });
+}
+
+/**
+ * Returns the operations, the labels and the body of a load. Each change is one line. `hasCreate`
+ * tells if the caller gave a collection, also when its value got lost.
+ */
+function loadOf(operation, changes, create, hasCreate, head) {
+  if (hasCreate) {
+    const made = create === undefined ? null : copyOf(operation, create, 1);
+    const isMade = made !== null && typeof made === "object" && !Array.isArray(made);
+    if (!isMade || JSON.isRawJSON(made) || !Object.keys(made).length) {
+      // Without it, the changes would go to a collection that already exists.
+      refuse(
+        operation,
+        "create must be an object with the new collection. For a load without one, leave it out",
+      );
+    }
+    const problem = problemOfNames(made);
+    if (problem) refuse(operation, `in create, ${problem}`);
+    head.create = made;
+  }
+  const copy = changesOf(operation, changes);
+  const lines = [];
+  let size = 0;
+  for (const line of [head, ...copy.changes]) {
+    // JSON has no line feed outside of a text, and in a text it is written as \n.
+    const data = writeCopy(operation, line, `line ${lines.length / 2 + 1} of a load`);
+    lines.push(data, LINE_FEED);
+    size += data.length + 1;
+    if (size > MAX_LOAD) {
+      const detail = "a load can have at most 256 MiB, and often less: see loadBytes of info()";
+      throw new ConfigError("too_large", { operation, detail });
+    }
+  }
+  return {
+    sent: operationsOf(copy),
+    labels: new Set(copy.changes.map((change) => change?.ref).filter((ref) => ref !== undefined)),
+    body: { body: Buffer.concat(lines), contentType: "application/x-ndjson", isFile: true },
+  };
 }
 
 /** `names` has the options that the caller gave, also those whose value got lost. */

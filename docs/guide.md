@@ -52,6 +52,60 @@ White Desk 136.99
 
 Make one client for the program, and call `close()` at the end. `await using` closes it too, where Node.js has it.
 
+### Read all rows
+
+`query` gives at most 100,000 rows, and all of them at once. `export` gives each row of a query, one after the other, so
+the program does not need the memory for all of them. All rows are from one moment.
+
+```js
+import { open, rename, rm } from "node:fs/promises";
+
+import { Client, LobsterError } from "lobsterdb";
+
+const lineOf = (row) =>
+  `${row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join()}\n`;
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const file = await open("orders.csv.new", "w");
+try {
+  const orders = await db.export("orders | sort id | select id, status, total");
+  await file.appendFile(lineOf(orders.columns));
+  let count = 0;
+  for await (const row of orders) {
+    await file.appendFile(lineOf(row));
+    count += 1;
+  }
+  await file.close();
+  // Only a complete file gets its name.
+  await rename("orders.csv.new", "orders.csv");
+  console.log(count ? "rows were saved" : "there are no orders");
+} catch (error) {
+  await file.close();
+  await rm("orders.csv.new", { force: true });
+  if (!(error instanceof LobsterError)) throw error;
+  console.error(`Not complete: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+rows were saved
+```
+
+- **The rows are complete only after the normal end of the loop.** When the connection breaks or the server stops, the
+  loop ends with an error, and rows are missing. So write to a file with another name, and rename it after the loop.
+- `columns` and `types` are there before the first row. `records()` gives each row as an object.
+- The rows are for one loop. A second one is a `ConfigError` with the code `already_read`. `break` closes the
+  connection. Without a loop, call `close()`.
+- An error after the first bytes is a `ServerError` whose `status` is `null`, such as `query_timeout`.
+- The time limit is 660,000 ms, or `timeout`. It holds for the whole export, also for your own work between two rows.
+  The server ends an export after 10 minutes, and also when the program takes nothing for 30 s.
+- A token can have one export at a time. A second one waits for 10 s and then gets a `BusyError`.
+- The client sends an export again only before the first row. Later, other rows could be there.
+- `export` has no `maxRows`. Use `take` in the query.
+
 ## Values
 
 | LobsterDB | In an answer | As a parameter |
@@ -186,6 +240,66 @@ entry by its `collection` and `id`, not by its place.
 An id that you send is a number, or a text without a sign and without zeros before it. The client refuses `"01"` and
 `"+1"` in the `id` of a change and in a `Param` with a link type, and sends nothing. It does not know which fields of a
 `record` are links, so the server checks those. No record has the id 0.
+
+### Load many records
+
+`load` saves many inserts, updates and deletes in one transaction, or none. One request of `write` can have 4 MiB, and a
+load more: see `loadBytes` of `info()`. `create` makes a new collection in the same transaction. An `insert` can have a
+label in `ref`, and a later change can have a link to its record with `Ref`.
+
+```js
+import { Client, LobsterError, Ref, UnknownOutcomeError } from "lobsterdb";
+
+const create = {
+  collection: "staff",
+  fields: [
+    { name: "name", type: "string" },
+    { name: "boss", type: "link staff" },
+  ],
+};
+const changes = [
+  { op: "insert", collection: "staff", ref: "ada", record: { name: "Ada" } },
+  { op: "insert", collection: "staff", record: { name: "Bo", boss: new Ref("ada") } },
+];
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  await db.dryRunLoad(changes, { create });
+  const saved = await db.load(changes, { create, reason: "the staff list" });
+  console.log(saved.inserted, "records");
+  const { rows } = await db.query("staff | sort id | select name, boss.name");
+  for (const [name, boss] of rows) console.log(name, boss);
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  const isOpen = error instanceof UnknownOutcomeError;
+  const text = isOpen ? "Saved or not: look before you send it again" : "There was an error";
+  console.error(`${text}: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+2 records
+Ada null
+Bo Ada
+```
+
+- **It is a write.** After an `UnknownOutcomeError`, it can be saved or not. With `writeKeys: true`, the client sends
+  the same load again after a lost answer, with the same key.
+- `refs` in the result is a `Map` with the id for each label. A label that is not there belongs to a record that is
+  saved, but that the token cannot read.
+- **When `refs` is `null`, the load is saved.** Do not send it again. The server gives no ids when it repeats an answer.
+  You can then find the records only through a field that has a different value for each record.
+- `position` of `serverMessage()` is the number of the line, and not of the change. Line 1 has `create` and `reason`, so
+  the first change is in line 2.
+- A label has 1 to 64 of the characters `A-Z`, `a-z`, `0-9`, `_` and `-`. It is valid only in this load, and only in a
+  field with a link. The record with the label must come first.
+- The client refuses a `create` that is `undefined`, `null` or empty. The changes would go to a collection that exists
+  already.
+- The time limit is 150,000 ms, or `fileTimeout`. Other writes wait while the server writes the load, so use several
+  loads when they must not wait. Each load is a transaction of its own.
+- `create` and labels are a draft in LobsterDB. Names and rules can change.
 
 ### Add fields to a collection
 
@@ -400,8 +514,9 @@ look for such a value with a query.
 
 ### Send a write again with a key
 
-With `writeKeys: true`, each `write` and each run of `edit` has a random key. When the answer is lost, the client sends
-the same bytes with the same key again, and the server saves them one time. The option is off when you do not set it.
+With `writeKeys: true`, each `write`, each `load` and each run of `edit` has a random key. When the answer is lost, the
+client sends the same bytes with the same key again, and the server saves them one time. The option is off when you do
+not set it.
 
 **Turn keys on only if the server's clock is kept right automatically.** If the server's clock jumps forward, a repeated
 write can be saved twice.
@@ -565,6 +680,45 @@ the file has 15 bytes now
 - The value of a file field from an answer is not a file. In a `record`, the server refuses it with the code
   `invalid_value`.
 - **Keep a hash as private as the file.** Who has the hash and a copy of some file can find out that they are the same.
+
+## Look at the schema
+
+`schema` returns the collections with their fields and rules. `describe` returns nearly the same as a text for a person,
+and its form can change.
+
+```js
+import { Client, LobsterError } from "lobsterdb";
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const { collections } = await db.schema();
+  const customers = collections.find(({ name }) => name === "customers");
+  console.log(customers?.access === "write" ? "can be changed" : "read only");
+  for (const { name, type } of customers?.fields ?? []) console.log(`${name}: ${type}`);
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  console.error(`No answer: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+read only
+name: string
+email: string
+country: string
+since: date
+```
+
+- **It has only what the token can see.** A name that is not there can still be taken.
+- `access` is `write` when the token can change the collection. Compare it with `write`, and not with `read`.
+- `version` changes when a part of the schema changes, but not with `count`.
+- `history` is `null` when the database keeps no history, and also when the server does not tell it. `isHistoryTold` is
+  `false` in the second case, as for a token with a role of the database.
+- `default` is as the server wrote it. For a date, it can be the text `today()`.
+- Names, expressions and defaults can be private. `console.log` does not show them.
 
 ## Try a pattern
 
@@ -828,8 +982,8 @@ did you mean 'price'?
 - The text of an error has the operation, the code and the status. It has no value of the server, no address and no
   token. `error.code` is for programs, and `error.requestId` finds the request in the log of the server.
 - A later server can answer with a code that the client does not know. After `write`, `edit`, `uploadFile`, `backup`,
-  `remember` or `forget`, that is an `UnknownOutcomeError`, because the client cannot tell if something is saved.
-  `error.reason` has the code, and the client does not send the request again. Look at the data, and read
+  `load`, `remember` or `forget`, that is an `UnknownOutcomeError`, because the client cannot tell if something is
+  saved. `error.reason` has the code, and the client does not send the request again. Look at the data, and read
   `error.serverMessage()`, before you send it again. A read or a dry run saves nothing, so such a code is there a
   `RequestError`, or the class of its status.
 - **`error.serverMessage()` can have data.** Do not write it to a log, and do not show it to other people.
@@ -893,7 +1047,8 @@ try {
   server, they give a `ProtocolError`, see [below](#an-answer-to-another-request).
 
 - `info()` tells the `version` of the server, its `schemaChanges` and in `keySeconds` for how long it knows a key. The
-  other members of the answer are in `other`, such as `limits`.
+  other members of the answer are in `other`, such as `limits`. `requestBytes` and `loadBytes` are the sizes that the
+  server takes.
 
 ### One connection for several requests
 
@@ -954,11 +1109,14 @@ The types also need those of Node.js or of the DOM, for `AbortSignal`.
 | --- | --- |
 | Time to connect | 5,000 ms, or `connectTimeout` |
 | Time for a call, with its repetitions | 45,000 ms, or `timeout` |
-| Time for a call with a file, and for a backup | 150,000 ms, or `fileTimeout` |
-| Connections | 10, or `maxConnections` up to 256 |
+| Time for a call with a file, for a load and for a backup | 150,000 ms, or `fileTimeout` |
+| Time for an export, with your own work between two rows | 660,000 ms, or `timeout` of the call |
+| Connections | 10, or `maxConnections` up to 256. An export has one of its own |
 | Size of a request | 4 MiB, or 1 MiB when the server has less than 512 MiB of memory |
+| Size of a load | 256 MiB, and most servers take less: see `loadBytes` of `info()` |
 | Size of a file | 25 MiB |
-| Size of an answer | 16 MiB. The client stops at 17 MiB |
+| Size of an answer | 16 MiB. The client stops at 17 MiB. An export has no such limit |
+| Size of a row in an export | 8 MiB. The client stops at 9 MiB |
 | Values in an answer | 2,000,000, or `maxValues` |
 | Lists and objects inside of each other, in an answer | 131 levels |
 
@@ -981,8 +1139,8 @@ over, for example after the computer slept, it sends nothing. A clock that went 
 After a broken connection, or when the server is busy, the client sends a read again: at most two times, or `retries`
 times, and never after the end of `timeout`. Other rules hold for these calls:
 
-- `dryRun`, `uploadFile`, `backup` and `remember` are never sent again. `write` and `forget` are sent again only with a
-  [key](#send-a-write-again-with-a-key), and `retries` does not change the 3 tries.
+- `dryRun`, `dryRunLoad`, `uploadFile`, `backup` and `remember` are never sent again. `write`, `load` and `forget` are
+  sent again only with a [key](#send-a-write-again-with-a-key), and `retries` does not change the 3 tries.
 - `health` and `ready` are sent one more time at most, and only when the connection broke after the request went out, or
   when the answer is one to another request. A busy server, or one that is not there, gives `false` at once.
 

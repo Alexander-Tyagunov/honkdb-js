@@ -2,7 +2,7 @@
 
 import { inspect } from "node:util";
 
-import { LobsterError, ProtocolError, ServerMessage } from "./errors.js";
+import { LobsterError, ProtocolError, ServerMessage, UnknownOutcomeError } from "./errors.js";
 import { plainValue, readJson, readSources } from "./json.js";
 
 const MAX_INT = (1n << 63n) - 1n;
@@ -47,7 +47,8 @@ const isText = (value) => typeof value === "string";
 const isFlag = (value) => typeof value === "boolean";
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isVersion = (value) => isCount(value) && value > 0;
-const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+export const isObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Reads the object of an answer. `isFree` finds the values of the user, see `readJson`. */
 function readObject(answer, isFree) {
@@ -66,7 +67,7 @@ function field(source, name, isValid, fallback) {
   return value;
 }
 
-const own = (source, name) =>
+export const own = (source, name) =>
   source !== null && typeof source === "object" && Object.hasOwn(source, name)
     ? source[name]
     : undefined;
@@ -151,7 +152,7 @@ function toFile(value) {
 
 const WITHOUT_NUMBERS = ["", "string", "choice", "bool", "date", "timestamp", "appointment"];
 
-function converterOf(type) {
+export function converterOf(type) {
   if (type === "int") return toInt;
   if (type.startsWith("link ")) return toLink;
   if (type === "decimal" || type.startsWith("money ")) return toDecimal;
@@ -191,12 +192,19 @@ export class Result {
   }
 }
 
-export function decodeResult(answer) {
-  const body = readObject(answer, isJsonInRow);
+/** Returns the names of the columns and their types. */
+export function columnsOf(body) {
   const columns = listOf(body, "columns", isText);
   const types = listOf(body, "types", isText);
+  if (columns.length !== types.length) throw invalid("the types do not fit the columns");
+  return { columns, types };
+}
+
+export function decodeResult(answer) {
+  const body = readObject(answer, isJsonInRow);
+  const { columns, types } = columnsOf(body);
   const rows = listOf(body, "rows", Array.isArray);
-  if (columns.length !== types.length || rows.some((row) => row.length !== columns.length)) {
+  if (rows.some((row) => row.length !== columns.length)) {
     throw invalid("the rows do not fit the columns");
   }
   types.forEach((type, at) => {
@@ -357,6 +365,11 @@ export function decodeKeyTime(answer) {
   return seconds === null ? null : seconds * 1000;
 }
 
+function limitOf(body, name) {
+  const limits = field(body, "limits", isObject, {});
+  return Object.hasOwn(limits, name) ? field(limits, name, isCount) : null;
+}
+
 export function decodeInfo(answer) {
   const body = readObject(answer);
   const info = {
@@ -364,6 +377,8 @@ export function decodeInfo(answer) {
     schemaChanges: listOf(body, "schema_changes", isText, []),
     keySeconds: keySecondsOf(body),
     memory: field(body, "memory", isFlag, false),
+    requestBytes: limitOf(body, "request_bytes"),
+    loadBytes: limitOf(body, "load_bytes"),
     other: others(body, "version", "schema_changes", "idempotency", "memory"),
   };
   return hide(info, "other");
@@ -407,10 +422,16 @@ export function decodeWrite(answer, sent = []) {
   return hide(written, "defaults", "triggers", "note", "other");
 }
 
+function checkTried(body) {
+  if (own(body, "dry_run") === true && own(body, "committed") === false) return;
+  // A server that does not know the member would save the changes.
+  const detail = "invalid_answer. The answer is not the one of a dry run";
+  throw new UnknownOutcomeError(null, { detail });
+}
+
 export function decodeDryRun(answer, sent = []) {
   const body = readObject(answer, isJsonInRecord);
-  field(body, "dry_run", (value) => value === true);
-  field(body, "committed", (value) => value === false);
+  checkTried(body);
   const types = typesOf(body);
   const tried = {
     types,
@@ -428,6 +449,141 @@ export function decodeDryRun(answer, sent = []) {
     other: others(body, ...BOTH, ...ONLY_DRY_RUN),
   };
   return hide(tried, "records", "triggers", "outside", "olderVersions", "reuseRisk", "other");
+}
+
+const LOAD = ["inserted", "updated", "deleted"];
+
+function loadCountsOf(body, sent) {
+  const kinds = { inserted: "insert", updated: "update", deleted: "delete" };
+  return Object.fromEntries(
+    LOAD.map((name) => {
+      const count = field(body, name, isCount);
+      if (count !== sent.filter((kind) => kind === kinds[name]).length) {
+        throw invalid("the answer has not the numbers of the changes that were sent");
+      }
+      return [name, count];
+    }),
+  );
+}
+
+/** Returns the id of each label, or `null` when the server did not tell them. */
+function refsOf(body, labels, isReplayed) {
+  if (isReplayed || !Object.hasOwn(body, "refs") || own(body, "refs_complete") === false) {
+    return labels.size ? null : new Map();
+  }
+  const refs = Object.entries(field(body, "refs", isObject));
+  if (!refs.every(([label]) => labels.has(label))) throw invalid("the answer has no valid 'refs'");
+  return new Map(refs.map(([label, id]) => [label, toId(id)]));
+}
+
+export function decodeLoad(answer, sent, labels) {
+  const body = readObject(answer);
+  field(body, "committed", (value) => value === true);
+  if (Object.hasOwn(body, "dry_run")) throw invalid("the answer has no valid 'dry_run'");
+  const isReplayed = answer.headers.get("lobster-replayed") === "yes";
+  const loaded = {
+    change: maybe(body, "change", isCount),
+    ...loadCountsOf(body, sent),
+    refs: refsOf(body, labels, isReplayed),
+    replayed: isReplayed,
+    other: others(body, "committed", "change", ...LOAD, "refs", "refs_complete"),
+  };
+  return hide(loaded, "refs", "other");
+}
+
+export function decodeLoadDryRun(answer, sent) {
+  const body = readObject(answer);
+  checkTried(body);
+  const tried = {
+    ...loadCountsOf(body, sent),
+    rolesChanged: toldOf(body, "roles_changed"),
+    other: others(body, "committed", "dry_run", ...LOAD, "roles_changed"),
+  };
+  return hide(tried, "other");
+}
+
+/** Reads a member that must be there and can be `null`. */
+function orNull(source, name, isValid) {
+  return field(source, name, (value) => value === null || isValid(value));
+}
+
+/** Is it the default of a field? It can have the type json. */
+const isDefault = (_, [list, , fields, , name]) =>
+  list === "collections" && fields === "fields" && name === "default";
+
+export function decodeSchema(answer) {
+  const body = readObject(answer, isDefault);
+  const isHistoryTold = Object.hasOwn(body, "history");
+  const history = isHistoryTold ? orNull(body, "history", isObject) : null;
+  const caller = field(body, "caller", isObject);
+  const schema = {
+    version: field(body, "version", isText),
+    zone: field(body, "zone", isText),
+    isHistoryTold,
+    history:
+      history &&
+      hide({ days: orNull(history, "days", isCount), other: others(history, "days") }, "other"),
+    caller: hide(
+      {
+        name: field(caller, "name", isText),
+        role: field(caller, "role", isText),
+        databaseRole: orNull(caller, "database_role", isText),
+        canRemember: field(caller, "can_remember", isFlag, false),
+        other: others(caller, "name", "role", "database_role", "can_remember"),
+      },
+      "name",
+      "databaseRole",
+      "other",
+    ),
+    collections: listOf(body, "collections", isObject).map(collectionOf),
+    other: others(body, "version", "zone", "history", "caller", "collections"),
+  };
+  return hide(schema, "other");
+}
+
+function collectionOf(source) {
+  const isGroup = (group) => Array.isArray(group) && group.every(isText);
+  const lists = ["fields", "computed", "checks", "unique_together"];
+  const collection = {
+    name: field(source, "name", isText),
+    access: field(source, "access", isText),
+    memory: field(source, "memory", isFlag, false),
+    isFiltered: field(source, "is_filtered", isFlag),
+    count: orNull(source, "count", isCount),
+    fields: listOf(source, "fields", isObject).map(fieldOf),
+    computed: listOf(source, "computed", isObject).map((one) => {
+      const names = ["name", "type", "expression"];
+      const texts = Object.fromEntries(names.map((name) => [name, field(one, name, isText)]));
+      return hide({ ...texts, other: others(one, ...names) }, ...names, "other");
+    }),
+    checks: listOf(source, "checks", isObject, []).map((one) => {
+      const check = {
+        condition: field(one, "condition", isText),
+        message: adviceOf(one, "message"),
+        other: others(one, "condition", "message"),
+      };
+      return hide(check, "condition", "message", "other");
+    }),
+    uniqueTogether: listOf(source, "unique_together", isGroup, []),
+    other: others(source, "name", "access", "memory", "is_filtered", "count", ...lists),
+  };
+  return hide(collection, "name", "fields", "computed", "checks", "uniqueTogether", "other");
+}
+
+function fieldOf(source) {
+  const flags = ["indexed", "required", "unique"];
+  const texts = ["default_expression", "auto"];
+  const one = {
+    name: field(source, "name", isText),
+    type: field(source, "type", isText),
+    choices: listOf(source, "choices", isText, []),
+    ...Object.fromEntries(flags.map((name) => [name, field(source, name, isFlag)])),
+    default: plainValue(own(source, "default") ?? null),
+    defaultExpression: adviceOf(source, texts[0]),
+    auto: adviceOf(source, texts[1]),
+    other: others(source, "name", "type", "choices", ...flags, "default", ...texts),
+  };
+  return hide(one, "name", "type", "choices", "default", "defaultExpression", "other");
 }
 
 export function decodeRemembered(answer) {
@@ -589,29 +745,34 @@ export function decodeBackup(answer) {
   return hide(made, "other");
 }
 
+/** Reads the member `error` of an answer, or of a line of an export. */
+export function errorOf(body) {
+  const error = field(body, "error", isObject);
+  const message = field(error, "message", isText);
+  const get = (name) => (Object.hasOwn(error, name) ? error[name] : null);
+  const names = ["code", "hint", "position", "start", "end"];
+  const [code, hint, position, start, end] = names.map(get);
+  const hasPlace = isCount(start) && isCount(end) && start <= end;
+  return {
+    // The text of an error has the code, so it must not be a way for other text.
+    code: isText(code) && CODE.test(code) ? code : null,
+    message: new ServerMessage(
+      message,
+      isText(hint) ? hint : null,
+      isCount(position) ? position : null,
+      hasPlace ? start : null,
+      hasPlace ? end : null,
+    ),
+  };
+}
+
 /**
  * Returns the code and the message, or two times `null` when another program answered. An answer
  * with a repeated name can say two things, so it is an error.
  */
 export function readServerError(answer) {
   try {
-    const error = field(readObject(answer), "error", isObject);
-    const message = field(error, "message", isText);
-    const get = (name) => (Object.hasOwn(error, name) ? error[name] : null);
-    const names = ["code", "hint", "position", "start", "end"];
-    const [code, hint, position, start, end] = names.map(get);
-    const hasPlace = isCount(start) && isCount(end) && start <= end;
-    return {
-      // The text of an error has the code, so it must not be a way for other text.
-      code: isText(code) && CODE.test(code) ? code : null,
-      message: new ServerMessage(
-        message,
-        isText(hint) ? hint : null,
-        isCount(position) ? position : null,
-        hasPlace ? start : null,
-        hasPlace ? end : null,
-      ),
-    };
+    return errorOf(readObject(answer));
   } catch (error) {
     if (!(error instanceof LobsterError) || error.code === "repeated_name") throw error;
     return { code: null, message: null };

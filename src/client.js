@@ -15,6 +15,7 @@ import {
   RecordChangedError,
   RequestTimeout,
 } from "./errors.js";
+import { Export } from "./export.js";
 import * as requests from "./requests.js";
 import * as settings from "./settings.js";
 import { sleep, waitFor } from "./wait.js";
@@ -117,6 +118,31 @@ export class Client {
 
   dryRun(changes, options) {
     return this.#start("dryRun", options, [], () => requests.dryRun(changes));
+  }
+
+  load(changes, options) {
+    // `undefined` is here a collection that got lost, and not a load without one.
+    const hasCreate = "create" in Object(options);
+    return this.#start("load", options, ["create", "reason"], (more) =>
+      requests.load(changes, more, hasCreate),
+    );
+  }
+
+  dryRunLoad(changes, options) {
+    const hasCreate = "create" in Object(options);
+    return this.#start("dryRunLoad", options, ["create"], (more) =>
+      requests.dryRunLoad(changes, more, hasCreate),
+    );
+  }
+
+  export(text, params, options) {
+    return this.#start("export", options, ["zone"], (more) =>
+      requests.exportRows(text, params, more),
+    );
+  }
+
+  schema(options) {
+    return this.#start("schema", options, [], requests.schema);
   }
 
   describe(options) {
@@ -277,7 +303,7 @@ export class Client {
         const question = call.look();
         if (question) await this.#ask(call, question);
         const { value, wait } = await this.#attempt(call);
-        if (wait === undefined) return value;
+        if (wait === undefined) return call.kept ? new Export(call, value) : value;
         try {
           await sleep(call.signal, wait);
         } catch (error) {
@@ -285,7 +311,8 @@ export class Client {
         }
       }
     } finally {
-      call.stop();
+      // An export goes on, and stops its call itself.
+      if (!call.kept) call.stop();
     }
   }
 
@@ -306,7 +333,7 @@ export class Client {
     try {
       await this.#enter(call.signal);
       try {
-        await this.#exchange(call, answer);
+        call.keep(await this.#exchange(call, answer));
       } finally {
         this.#leave();
       }
@@ -349,6 +376,7 @@ export class Client {
       },
       accept: (complete) => call.accept(complete),
       needsNew: call.needsNew,
+      isExport: request.isExport,
     });
   }
 }

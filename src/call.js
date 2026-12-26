@@ -20,6 +20,7 @@ import {
   UnknownOutcomeError,
 } from "./errors.js";
 import { Answer, CHECK_FAILED } from "./connection.js";
+import { ExportAnswer } from "./export.js";
 import { checkSignal, checkTime } from "./settings.js";
 import { follow } from "./wait.js";
 
@@ -121,6 +122,8 @@ export class Call {
   wasSent = false;
   /** After an answer to another request, the next attempt opens a connection of its own. */
   needsNew = false;
+  /** The connection of an export, or `null`. */
+  kept = null;
   #controller = new AbortController();
   #start = clocks.now();
   #time;
@@ -135,7 +138,7 @@ export class Call {
 
   constructor(request, { timeout, signal }, limits) {
     this.request = request;
-    const usual = request.isFile ? limits.fileTimeout : limits.timeout;
+    const usual = request.isFile ? limits.fileTimeout : (request.time ?? limits.timeout);
     const time = timeout === undefined ? usual : checkTime(timeout);
     const outer = checkSignal(signal);
     const most = request.isLook ? 1 : limits.retries;
@@ -157,6 +160,19 @@ export class Call {
   stop() {
     clearTimeout(this.#timer);
     this.#release?.();
+  }
+
+  /** The program reads the rest of the answer from this connection, see `readParts`. */
+  keep(rest) {
+    if (!rest) return;
+    this.kept = rest;
+    // The connection keeps the program alive while it waits for a row, and nothing else does.
+    this.#timer.unref();
+  }
+
+  /** Throws when the time is over, also when the timer did not run yet. */
+  checkTime() {
+    if (this.left() <= 0) throw new RequestTimeout();
   }
 
   left() {
@@ -188,7 +204,8 @@ export class Call {
 
   // A new value for each attempt. Thus a late answer to the last one does not fit either.
   answer(check = randomBytes(16).toString("hex")) {
-    const { maxAnswer, isFile } = this.request;
+    const { maxAnswer, isFile, isExport } = this.request;
+    if (isExport) return new ExportAnswer(maxAnswer, this.#maxValues, check);
     return new Answer(maxAnswer, this.#maxValues, check, isFile);
   }
 

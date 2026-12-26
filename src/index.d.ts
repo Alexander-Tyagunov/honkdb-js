@@ -80,6 +80,16 @@ export class Vector {
   get values(): readonly number[];
 }
 
+/**
+ * A link to a record that the same load inserts. `label` is the `ref` of that insert, which must
+ * come first. Use it in a field with a link, and only with {@link Client.load}.
+ */
+export class Ref {
+  #private;
+  constructor(label: string);
+  get label(): string;
+}
+
 /** The values of a query by their names, without the `$`. A list is for `in $name`. */
 export interface Params {
   readonly [name: string]: ParamInput | readonly ParamInput[];
@@ -93,6 +103,7 @@ export type InputValue =
   | boolean
   | null
   | Date
+  | Ref
   | readonly InputValue[]
   | { readonly [name: string]: InputValue };
 
@@ -103,6 +114,8 @@ export interface InputRecord {
 export interface InsertChange {
   readonly op: "insert";
   readonly collection: string;
+  /** A label for {@link Ref}, only in a load. It has 1 to 64 of `A-Z`, `a-z`, `0-9`, `_`, `-`. */
+  readonly ref?: string;
   readonly record: InputRecord;
 }
 
@@ -255,13 +268,23 @@ export type Change =
   | CreateMemoryChange
   | SchemaChange;
 
+/** A change for {@link Client.load}. */
+export type LoadChange = InsertChange | UpdateChange | DeleteChange;
+
+/** The collection that a load makes. The server checks its other members. */
+export interface NewCollection {
+  readonly collection: string;
+  readonly fields: readonly NewField[];
+  readonly [name: string]: InputValue;
+}
+
 /** The settings of a client. All times are in milliseconds. */
 export interface ClientOptions {
   /** A PEM file with the certificates of your own authority. Only these count then. */
   readonly ca?: string | undefined;
   /** The time for one operation with its repetitions. 45,000 without a value. */
   readonly timeout?: number | undefined;
-  /** The time for an operation with a file, and for a backup. 150,000 without a value. */
+  /** The time for an operation with a file, a load and a backup. 150,000 without a value. */
   readonly fileTimeout?: number | undefined;
   /** The time to open a connection. 5,000 without a value. */
   readonly connectTimeout?: number | undefined;
@@ -295,6 +318,23 @@ export interface QueryOptions extends CallOptions {
   readonly maxRows?: Int | undefined;
   /** The time zone of the query, such as `Europe/Berlin`. */
   readonly zone?: string | undefined;
+}
+
+export interface ExportOptions extends CallOptions {
+  /** The time for all rows with your own work between them. 660,000 without a value. */
+  readonly timeout?: number | undefined;
+  /** The time zone of the query, such as `Europe/Berlin`. */
+  readonly zone?: string | undefined;
+}
+
+export interface DryRunLoadOptions extends CallOptions {
+  /** A new collection in the same transaction. The client refuses `undefined` and `null`. */
+  readonly create?: NewCollection;
+}
+
+export interface LoadOptions extends DryRunLoadOptions {
+  /** A text for the history that says why. */
+  readonly reason?: string | undefined;
 }
 
 export interface WriteOptions extends CallOptions {
@@ -534,6 +574,138 @@ export interface Note {
   readonly other: OtherMembers;
 }
 
+/**
+ * The rows of an export, for one loop. **They are complete only after its normal end.** When the
+ * connection breaks, the loop ends with an error, and rows are missing. After `break`, the
+ * connection closes.
+ */
+export class Export<Row extends object = Record<string, Value>> {
+  #private;
+  private constructor();
+  readonly columns: readonly string[];
+  readonly types: readonly string[];
+  /** A second loop is an error, because the rows come only one time. */
+  [Symbol.asyncIterator](): AsyncGenerator<Value[], void, undefined>;
+  /** Gives each row as an object without a prototype. Fails when two columns have one name. */
+  records(): AsyncGenerator<Row, void, undefined>;
+  /** Closes the connection. A loop does it itself at its end. */
+  close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+/** What a load saved. */
+export interface LoadResult {
+  /** The number of the change, or `null` when nothing changed. */
+  readonly change: number | null;
+  readonly inserted: number;
+  readonly updated: number;
+  readonly deleted: number;
+  /**
+   * The id for each label. A label that is not there belongs to a record that is saved, but that
+   * the token cannot read. **With `null`, the load is saved, but the server did not tell the ids.**
+   * Do not send it again.
+   */
+  readonly refs: ReadonlyMap<string, Int> | null;
+  /** `true` when this is the answer to an earlier try, whose answer was lost. */
+  readonly replayed: boolean;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** What a load would save. */
+export interface LoadDryRun {
+  readonly inserted: number;
+  readonly updated: number;
+  readonly deleted: number;
+  /** The roles of the database that `create` would change, or `null` when nobody told it. */
+  readonly rolesChanged: readonly string[] | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** The collections, fields and rules that the token can see. */
+export interface Schema {
+  /** It changes when a part of the schema changes, but not with `count`. */
+  readonly version: string;
+  readonly zone: string;
+  /** `false` when the server does not tell how long it keeps the history. */
+  readonly isHistoryTold: boolean;
+  /** `null` when the database keeps no history, and also when the server does not tell it. */
+  readonly history: SchemaHistory | null;
+  readonly caller: SchemaCaller;
+  readonly collections: SchemaCollection[];
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+export interface SchemaHistory {
+  /** `null` when the database keeps it without an end. */
+  readonly days: number | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** The token of this client. */
+export interface SchemaCaller {
+  readonly name: string;
+  readonly role: string;
+  readonly databaseRole: string | null;
+  readonly canRemember: boolean;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+export interface SchemaCollection {
+  readonly name: string;
+  /** `write` when the token can change the collection. Compare it with `write`, not with `read`. */
+  readonly access: string;
+  /** `true` for the memory for agents. */
+  readonly memory: boolean;
+  /** `true` when the token can see only some of the records. */
+  readonly isFiltered: boolean;
+  /** The number of records, or `null` when the token must not know it. */
+  readonly count: number | null;
+  readonly fields: SchemaField[];
+  readonly computed: SchemaComputed[];
+  readonly checks: SchemaCheck[];
+  /** The groups of fields that no two records can have with the same values. */
+  readonly uniqueTogether: string[][];
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+export interface SchemaField {
+  readonly name: string;
+  readonly type: string;
+  readonly choices: string[];
+  readonly indexed: boolean;
+  readonly required: boolean;
+  readonly unique: boolean;
+  /** As the server wrote it. For a date, it can be the text `today()`. */
+  readonly default: Json;
+  readonly defaultExpression: string | null;
+  readonly auto: string | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** A field that the server computes from others. */
+export interface SchemaComputed {
+  readonly name: string;
+  readonly type: string;
+  readonly expression: string;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** A condition that each record must have. */
+export interface SchemaCheck {
+  readonly condition: string;
+  readonly message: string | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
 /** What one part of a pattern means. */
 export interface PatternPart {
   /** The first byte of the part, in the UTF-8 form of the pattern. */
@@ -764,6 +936,10 @@ export interface ServerInfo {
   readonly keySeconds: number | null;
   /** `true` when the server has the memory for agents. */
   readonly memory: boolean;
+  /** The bytes that a request can have, or `null` when the server does not tell it. */
+  readonly requestBytes: number | null;
+  /** The bytes that a load can have, or `null` when the server does not tell it. */
+  readonly loadBytes: number | null;
   /** The other members of the answer, such as `limits`, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -812,6 +988,26 @@ export class Client {
   ): Promise<WriteResult | null>;
   /** Checks the changes and shows each record before and after, but saves nothing. */
   dryRun(changes: readonly Change[], options?: CallOptions): Promise<DryRunResult>;
+  /**
+   * Saves many inserts, updates and deletes in one transaction, or none. It can be larger than a
+   * `write`, see `loadBytes` of {@link ServerInfo}. `create` makes a new collection in the same
+   * transaction. It is a write: without `writeKeys`, the client sends it one time, and after an
+   * {@link UnknownOutcomeError}, look if it is saved before you send it again.
+   */
+  load(changes: readonly LoadChange[], options?: LoadOptions): Promise<LoadResult>;
+  /** Checks a load, but saves nothing. */
+  dryRunLoad(changes: readonly LoadChange[], options?: DryRunLoadOptions): Promise<LoadDryRun>;
+  /**
+   * Gives all rows of a query one after the other, without a limit for their number. Read
+   * {@link Export} about an end that is too early.
+   */
+  export<Row extends object = Record<string, Value>>(
+    text: string,
+    params?: Params,
+    options?: ExportOptions,
+  ): Promise<Export<Row>>;
+  /** Returns the collections, fields and rules that the token can see. */
+  schema(options?: CallOptions): Promise<Schema>;
   /** Returns the collections, fields, links and rules as text. */
   describe(options?: CallOptions): Promise<string>;
   /** Shows who changed what: the last changes, those of one record, or one change. */
@@ -889,7 +1085,10 @@ export class ServerMessage {
   private constructor();
   get message(): string;
   get hint(): string | null;
-  /** The number of the change with the problem, starting with 1. */
+  /**
+   * The number of the change with the problem, starting with 1. In a load, it is the number of the
+   * line: line 1 has `create` and `reason`, so the first change is in line 2.
+   */
   readonly position: number | null;
   /** The first byte of the error in the UTF-8 form of the query. */
   readonly start: number | null;
