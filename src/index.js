@@ -8,6 +8,7 @@ export {
   ConfigError,
   ConnectionFailed,
   LobsterError,
+  NoteExistsError,
   ProtocolError,
   RecordChangedError,
   RequestAborted,
@@ -19,4 +20,6 @@ export {
   ServerMessage,
   UnknownOutcomeError,
 } from "./errors.js";
-export { NO_FILE, Param } from "./requests.js";
+export { Export } from "./export.js";
+export { Ref } from "./ref.js";
+export { NO_FILE, Param, Vector } from "./requests.js";

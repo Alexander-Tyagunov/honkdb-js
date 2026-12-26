@@ -35,6 +35,14 @@ test("without keys, a late request does not go out", async (t) => {
     uploadFile: (client) =>
       client.uploadFile("a", 1, "f", { name: "a", content: Buffer.from("a") }),
     backup: (client) => client.backup(),
+    remember: (client) => client.remember("a", "b"),
+    forget: (client) => client.forget(1, 1),
+    recall: (client) => client.recall(),
+    tryPattern: (client) => client.tryPattern("a"),
+    schema: (client) => client.schema(),
+    export: (client) => client.export("b", {}, { timeout: LIMITS.timeout }),
+    load: (client) => client.load(WRITE),
+    dryRunLoad: (client) => client.dryRunLoad(WRITE),
     query: (client) => client.query("b"),
     edit: (client) => client.edit("b", 1, ["n"], () => ({ n: 2 })),
   };

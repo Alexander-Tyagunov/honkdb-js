@@ -39,7 +39,79 @@ const BODIES = {
   },
   uploadFile: { committed: true, change: 1 },
   backup: { file: "x", records: 1 },
+  remember: {
+    committed: true,
+    inserted_ids: [],
+    notes: [{ id: "1", version: 1, changed: true }],
+  },
+  forget: { committed: true, inserted_ids: [] },
+  recall: {
+    notes: [
+      {
+        id: "1",
+        topic: "a",
+        text: "b",
+        by: "c",
+        role: "read",
+        version: 1,
+        created: "x",
+        updated: "x",
+        about: "x",
+        pinned: true,
+        links: ["2"],
+      },
+    ],
+    more: 0,
+    from_others: 0,
+  },
+  tryPattern: {
+    parts: [{ start: 0, end: 1, level: 0, text: "x" }],
+    values: [{ fits: false, stops_at: 0 }],
+    column: {
+      fits: 1,
+      breaks: 1,
+      empty: 0,
+      examples: [{ id: "1", value: "x", cut: true, fits: false, stops_at: 0 }],
+      condition: "x",
+    },
+  },
 };
+const LOAD = { inserted: 1, updated: 0, deleted: 0 };
+Object.assign(BODIES, {
+  schema: {
+    version: "x",
+    zone: "x",
+    history: { days: 1 },
+    caller: { name: "x", role: "x", database_role: "x", can_remember: true },
+    collections: [
+      {
+        name: "x",
+        access: "x",
+        memory: true,
+        is_filtered: true,
+        count: 1,
+        fields: [
+          {
+            name: "x",
+            type: "x",
+            choices: ["x"],
+            indexed: true,
+            required: true,
+            unique: true,
+            default: { a: 1 },
+            default_expression: "x",
+            auto: "x",
+          },
+        ],
+        computed: [{ name: "x", type: "x", expression: "x" }],
+        checks: [{ condition: "x", message: "x" }],
+        unique_together: [["x"]],
+      },
+    ],
+  },
+  load: { committed: true, change: 1, ...LOAD, refs: { a: "1" }, refs_complete: true },
+  dryRunLoad: { committed: false, dry_run: true, ...LOAD, roles_changed: ["x"] },
+});
 const ERROR = {
   error: { code: "busy", message: "x", hint: "x", position: 1, start: 0, end: 1 },
 };
@@ -52,8 +124,21 @@ const CALLS = {
   uploadFile: (client) =>
     client.uploadFile("orders", 1, "f", { name: "x", content: new Uint8Array(1) }),
   backup: (client) => client.backup(),
+  remember: (client) => client.remember("a", "b"),
+  forget: (client) => client.forget(1, 1),
+  recall: (client) => client.recall(),
+  tryPattern: (client) =>
+    client.tryPattern("a", { values: ["b"], collection: "c", field: "d" }),
 };
-const WRITES = ["write", "uploadFile", "backup"];
+const INSERT = [{ op: "insert", collection: "a", ref: "a", record: {} }];
+Object.assign(CALLS, {
+  schema: (client) => client.schema(),
+  load: (client) => client.load(INSERT),
+  dryRunLoad: (client) => client.dryRunLoad(INSERT),
+});
+const WRITES = ["write", "uploadFile", "backup", "remember", "forget", "load"];
+// The same request without `dry_run` is a write, so a wrong answer can come after one.
+const TRIES = ["dryRun", "dryRunLoad"];
 
 /** Gives the value with each wrong value in each place, and without each member. */
 function* changed(value) {
@@ -100,11 +185,37 @@ test("a wrong type in an answer is never an error of JavaScript", async (t) => {
         assert.ok(!`${error.message}${error.detail}`.includes("not readable"), shown);
         error.serverMessage()?.placeIn("x");
         const isUnknown = error instanceof sdk.UnknownOutcomeError;
-        if (status === 200) assert.equal(isUnknown, WRITES.includes(name), shown);
+        if (status === 200 && !(isUnknown && TRIES.includes(name))) {
+          assert.equal(isUnknown, WRITES.includes(name), shown);
+        }
       }
     }
   }
   assert.ok(count > 1000);
+});
+
+test("a wrong type in a line of an export is never an error of JavaScript", async (t) => {
+  let data = OK;
+  const server = await falseServer(t, () => data);
+  const client = clientFor(t, server, { retries: 0 });
+  const head = { columns: ["a", "b"], types: ["int", "money EUR"] };
+  const good = [head, ["1", "2.50"], { end: true, rows: 1 }];
+  const all = [...good.keys()].flatMap((at) =>
+    [...changed(good[at])].map((part) => good.with(at, part)),
+  );
+  for (const part of changed(ERROR)) all.push([head, part]);
+  assert.ok(all.length > 100);
+  for (const parts of all) {
+    const text = parts.map((part) => `${JSON.stringify(part)}\n`).join("");
+    data = answer(Buffer.from(text), 200, [], { type: "application/x-ndjson" });
+    try {
+      for await (const row of await client.export("orders")) inspect(row);
+    } catch (error) {
+      assert.ok(error instanceof sdk.LobsterError, `${text}: ${error}`);
+      assert.ok(!`${error.message}${error.detail}`.includes("not readable"), text);
+      error.serverMessage()?.placeIn("x");
+    }
+  }
 });
 
 test("an unknown fault after a write leaves its outcome open", () => {

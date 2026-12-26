@@ -146,7 +146,7 @@ test("the search finds the place of each repeated name", () => {
         const escaped = `"\\u${code}${JSON.stringify(name.slice(1)).slice(1)}`;
         const text = next(2) ? JSON.stringify(name) : escaped;
         parts.push(kind === 1 ? value : `${text} : ${value}`);
-        if (kind === 2 && seen.includes(name)) places.push(JSON.stringify(place.slice(0, 4)));
+        if (kind === 2 && seen.includes(name)) places.push(JSON.stringify(place.slice(0, 5)));
         seen.push(name);
       }
       return kind === 1 ? `[${parts.join(" ,")}]` : `{${parts.join(", ")}}`;

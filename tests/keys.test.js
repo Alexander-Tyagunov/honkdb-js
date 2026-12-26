@@ -225,7 +225,9 @@ test("only a write has a key", async (t) => {
   await fails(sdk.RequestError, () => client.dryRun(WRITE));
   await fails(sdk.RequestError, () => client.uploadFile("a", 1, "f", file));
   await fails(sdk.RequestError, () => client.backup());
-  assert.equal(server.requests.length, 3);
+  await fails(sdk.RequestError, () => client.remember("a", "b"));
+  await fails(sdk.RequestError, () => client.recall());
+  assert.equal(server.requests.length, 5);
   assert.deepEqual(keysOf(server), []);
 });
 

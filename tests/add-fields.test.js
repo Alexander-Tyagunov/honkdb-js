@@ -253,6 +253,7 @@ test("an unknown code after a write is an unknown outcome", async (t) => {
   const calls = {
     write: (client) => client.write([NOTE]),
     upload: (client) => client.uploadFile("a", 1, "f", { name: "n", content: Buffer.alloc(0) }),
+    backup: (client) => client.backup(),
     edit: (client) => client.edit("things", 1, ["n"], change),
   };
   const isRead = (request) => request.includes(" /v1/query ");

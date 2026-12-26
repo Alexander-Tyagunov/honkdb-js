@@ -218,7 +218,19 @@ const clientOf = async (t, body, headers) =>
 
 test("only a repeated answer has the id 0", async (t) => {
   const body = { committed: true, inserted_ids: ["7", "0", "9"], defaults_complete: false };
-  const got = await (await clientOf(t, body, REPLAYED)).write(WRITE);
+  const info = answer({ version: "9", idempotency: { seconds: 3600 } });
+  const keyed = async (data) => {
+    const repeated = answer(data, 200, REPLAYED);
+    const server = await falseServer(t, (one) => (one.startsWith("GET ") ? info : repeated));
+    return clientFor(t, server, { writeKeys: true });
+  };
+  const got = await (await keyed(body)).write(WRITE);
+  assert.equal(got.replayed, true);
+  // The server cannot know a write without a key again, so nobody believes this header.
+  const without = await clientOf(t, body, REPLAYED);
+  await fails(sdk.UnknownOutcomeError, () => without.write(WRITE));
+  const plain = await clientOf(t, { ...body, inserted_ids: ["7"] }, REPLAYED);
+  assert.equal((await plain.write(WRITE)).replayed, false);
   assert.deepEqual(got.insertedIds, [7, null, 9]);
   assert.deepEqual([got.defaults, got.defaultsComplete], [[], false]);
   for (const headers of [[], ["Lobster-Replayed: no"]]) {
@@ -227,9 +239,22 @@ test("only a repeated answer has the id 0", async (t) => {
   }
   // In a repeated answer, only the text "0" means that there is no id.
   for (const wrong of ["00", "-0", "07", 0, null, ""]) {
-    const client = await clientOf(t, { ...body, inserted_ids: [wrong] }, REPLAYED);
+    const client = await keyed({ ...body, inserted_ids: [wrong] });
     await fails(sdk.UnknownOutcomeError, () => client.write(WRITE));
   }
+});
+
+test("a code of another version of the API", async (t) => {
+  const good = answer({ error: { code: "not_unique", message: "x" } }, 409);
+  for (const value of ["2", "", "1, 1", "10"]) {
+    const text = good.toString("latin1");
+    const other = text.replace("Lobster-Api-Version: 1", `Lobster-Api-Version: ${value}`);
+    assert.notEqual(other, text);
+    const client = clientFor(t, await falseServer(t, Buffer.from(other, "latin1")));
+    await fails(sdk.UnknownOutcomeError, () => client.write(WRITE));
+  }
+  const client = clientFor(t, await falseServer(t, good));
+  await fails(sdk.RequestError, () => client.write(WRITE), "not_unique");
 });
 
 test("defaults can leave out a record", async (t) => {
@@ -488,6 +513,14 @@ test("only the reads of the contract are sent again", () => {
     query: requests.query("things", undefined, {}),
     write: requests.write(WRITE, {}),
     dryRun: requests.dryRun(WRITE),
+    remember: requests.remember("a", "b", {}, []),
+    forget: requests.forget(1, 1, {}),
+    recall: requests.recall({}, []),
+    tryPattern: requests.tryPattern("a", {}, false),
+    schema: requests.schema(),
+    export: requests.exportRows("things", undefined, {}),
+    load: requests.load(WRITE, { create: { collection: "a" } }, true),
+    dryRunLoad: requests.dryRunLoad(WRITE, {}, false),
     history: requests.history({}),
     uploadFile: requests.uploadFile("a", 1, "f", { name: "n", content }),
     downloadFile: requests.downloadFile("a", 1, "f"),
@@ -501,4 +534,29 @@ test("only the reads of the contract are sent again", () => {
     assert.ok(contract.has(route), route);
     assert.equal(request.canRetry, contract.get(route), name);
   }
+});
+
+test("the client has each part of the list", () => {
+  const source = readFileSync(join(PACKAGE, "conformance/parts.ndjson"), "utf8");
+  const parts = source.trim().split("\n").map((line) => JSON.parse(line));
+  const namesOf = (state) =>
+    parts.filter(({ sdk: value }) => value?.startsWith(state)).map(({ name }) => name);
+  // The operations of `write` with a type of their own, and the address of each call.
+  const operations = ["insert", "update", "delete"];
+  const calls = { remember: "remember", forget: "forget", health: "/healthz", ready: "/readyz" };
+  const names = "info describe query write history backup recall schema export load";
+  for (const name of names.split(" ")) {
+    calls[name] = `/v1/${name}`;
+  }
+  calls.downloadFile = "/v1/file";
+  calls.tryPattern = "/v1/pattern";
+  for (const name of Object.keys(calls)) {
+    assert.equal(typeof sdk.Client.prototype[name], "function", name);
+  }
+  const has = [...operations, ...Object.values(calls)];
+  const [wanted, later] = [namesOf("yes"), namesOf("later")];
+  // The list can be older than this client, so it says "later" for the newest calls.
+  assert.deepEqual(wanted.filter((name) => !has.includes(name)), []);
+  assert.deepEqual(has.filter((name) => !wanted.includes(name) && !later.includes(name)), []);
+  assert.deepEqual(later.filter((name) => !has.includes(name)), []);
 });

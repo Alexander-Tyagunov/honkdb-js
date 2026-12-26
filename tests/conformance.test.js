@@ -12,18 +12,20 @@ import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 
 import * as sdk from "../src/index.js";
+import { problemOf } from "../src/json.js";
 import { clientFor, realServer } from "./support.js";
 
 const CASES = new URL("../conformance/", import.meta.url);
 const MEMBERS = "name method path token json parts headers raw times answer".split(" ");
 const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split(" ");
 // The client has no operation for these. A new address must be here or in `actionOf`.
-const OTHER_PATHS = "/v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
-// The cases of these files need requests that the client cannot send, such as a load.
-const OTHER_FILES = ["export", "hidden_schema", "labels", "load", "repeat", "schema"];
+const OTHER_PATHS = ["/v1/none", "/metrics"];
+// The cases of this file select the key themselves, and a client does not let its caller do that.
+const OTHER_FILES = ["repeat"];
 // Later cases need these changes, which have a key.
 const CHANGES = [
   "add fields: a fill",
+  "labels with a key",
   "rename: a field, and a record with the new name",
   "rename: a write before the next renames",
 ];
@@ -56,6 +58,34 @@ function tokenOf(source, tokens) {
   return tokens[source.token];
 }
 
+/** Returns the text of the body, or `null` without one. */
+function bodyOf({ parts }) {
+  if (!parts) return null;
+  return parts
+    .map((part) => (isObject(part) ? part.repeat.repeat(part.times) : part))
+    .join("");
+}
+
+/** Returns the first line of a load and its changes. */
+function loadOf(source) {
+  const lines = (bodyOf(source) ?? "").replace(/\n$/, "").split("\n");
+  let head;
+  let changes;
+  try {
+    [head, ...changes] = lines.map((line) => {
+      const value = JSON.parse(line);
+      // The client writes no name two times.
+      const repeats = [];
+      if (problemOf(Buffer.from(line), 1e6, repeats) || repeats.length) throw new SyntaxError();
+      return value;
+    });
+  } catch {
+    throw new Left("a line that the client never writes");
+  }
+  only(head, "dry_run", "reason", "create");
+  return { head, changes };
+}
+
 function param(value) {
   if (Array.isArray(value)) return value.map(param);
   if (isObject(value)) return new sdk.Param(value.type, value.value);
@@ -80,15 +110,30 @@ function actionOf(source) {
   if (method === "POST" && path === "/v1/backup") {
     return async (client) => withOthers(await client.backup());
   }
-  if (method !== "POST") throw new Left("another method");
+  if (method === "GET" && path === "/v1/schema") {
+    return async (client) => ofSchema(await client.schema());
+  }
+  if (method !== "POST" || path === "/v1/schema") throw new Left("another method");
+  if (path === "/v1/load") {
+    const { head, changes } = loadOf(source);
+    const { dry_run: isDry, ...more } = head;
+    return isDry
+      ? async (client) => ofDryLoad(await client.dryRunLoad(changes, more))
+      : async (client) => ofLoad(await client.load(changes, more));
+  }
   if (json === undefined) throw new Left("a body that the client never writes");
-  if (path === "/v1/query") {
-    only(json, "query", "params", "max_rows", "zone");
+  if (path !== "/v1/query" && source.name.startsWith("numbers in json: read ")) {
+    throw new Left("a case after a write that the client never sends");
+  }
+  if (path === "/v1/query" || path === "/v1/export") {
+    const isExport = path === "/v1/export";
+    only(json, "query", "params", "zone", ...(isExport ? [] : ["max_rows"]));
     const given = Object.entries(json.params ?? {});
     // It finds a value that must be left out. A wrong type is an error only in the call.
     for (const [, value] of given) if (!isObject(value)) param(value);
     return async (client) => {
       const params = Object.fromEntries(given.map(([name, value]) => [name, param(value)]));
+      if (isExport) return ofExport(await client.export(json.query, params, optionsOf(json)));
       return ofQuery(await client.query(json.query, params, optionsOf(json)));
     };
   }
@@ -100,6 +145,20 @@ function actionOf(source) {
     only(json, "changes", "reason");
     const { changes, ...more } = json;
     return async (client) => ofWrite(await client.write(changes, more));
+  }
+  if (path === "/v1/recall") {
+    const { from_others: fromOthers, max_bytes: maxBytes, vector, ...more } = json;
+    only(more, "text", "topic", "about", "space", "pinned", "limit");
+    if (Object.values(json).includes(null)) throw new Left("a null that the client never sends");
+    if (fromOthers !== undefined) more.fromOthers = fromOthers;
+    if (maxBytes !== undefined) more.maxBytes = maxBytes;
+    if (vector) more.vector = new sdk.Vector(vector.model, vector.values);
+    return async (client) => ofRecall(await client.recall(more));
+  }
+  if (path === "/v1/pattern") {
+    only(json, "pattern", "values", "column");
+    const { pattern, column, ...more } = json;
+    return async (client) => ofPattern(await client.tryPattern(pattern, { ...more, ...column }));
   }
   if (path === "/v1/history") {
     only(json, "collection", "id", "change", "before", "limit");
@@ -169,21 +228,107 @@ function withOthers({ other, ...known }) {
   return { ...withoutNull(known), ...other };
 }
 
-function ofInfo({ schemaChanges, keySeconds, ...more }) {
+async function ofExport(rows) {
+  const { columns, types } = rows;
+  const lines = [{ columns, types }];
+  for await (const row of rows) lines.push(row.map((value, at) => textOf(value, types[at])));
+  lines.push({ end: true, rows: lines.length - 1 });
+  return { $text: lines.map((line) => `${JSON.stringify(line)}\n`).join("") };
+}
+
+const ofLoad = ({ refs, replayed, ...more }) => {
+  assert.equal(replayed, false);
+  const body = { ...withOthers(more), committed: true };
+  if (refs.size) {
+    body.refs = Object.fromEntries([...refs].map(([label, id]) => [label, textOf(id, "int")]));
+  }
+  return body;
+};
+
+const ofDryLoad = ({ rolesChanged, ...more }) => ({
+  ...withOthers({ ...more, roles_changed: rolesChanged }),
+  committed: false,
+  dry_run: true,
+});
+
+/** Leaves out these members when the client filled them in. */
+function withoutEmpty(body, ...names) {
+  const isEmpty = (value) => value === false || (Array.isArray(value) && !value.length);
+  return Object.fromEntries(
+    Object.entries(body).filter(([name, value]) => !names.includes(name) || !isEmpty(value)),
+  );
+}
+
+function ofSchema({ isHistoryTold, history, caller, collections, ...more }) {
+  const { databaseRole, canRemember, ...who } = caller;
+  const body = {
+    ...withOthers(more),
+    caller: withoutEmpty(
+      { ...withOthers(who), can_remember: canRemember, database_role: databaseRole },
+      "can_remember",
+    ),
+    collections: collections.map(ofCollection),
+  };
+  if (isHistoryTold) body.history = history && { ...withOthers(history), days: history.days };
+  return body;
+}
+
+function ofCollection({ isFiltered, count, fields, computed, checks, uniqueTogether, ...more }) {
+  const ofField = ({ defaultExpression, ...field }) =>
+    withoutEmpty(withOthers({ ...field, default_expression: defaultExpression }), "choices");
+  const body = {
+    ...withOthers(more),
+    is_filtered: isFiltered,
+    count,
+    fields: fields.map(ofField),
+    computed: computed.map(withOthers),
+    checks: checks.map(withOthers),
+    unique_together: uniqueTogether,
+  };
+  return withoutEmpty(body, "memory");
+}
+
+function ofInfo({ schemaChanges, keySeconds, memory, requestBytes, loadBytes, ...more }) {
+  const { limits } = more.other;
+  assert.deepEqual([requestBytes, loadBytes], [limits.request_bytes, limits.load_bytes]);
   const body = withOthers(more);
+  if (memory) body.memory = true;
   if (schemaChanges.length) body.schema_changes = schemaChanges;
   if (keySeconds !== null) body.idempotency = { seconds: keySeconds };
   return body;
 }
 
+function ofPattern({ parts, values, column, other }) {
+  const ofFit = ({ stopsAt, ...more }) => withOthers({ ...more, stops_at: stopsAt });
+  const body = { parts: parts.map(withOthers), values: values.map(ofFit), ...other };
+  if (column) {
+    const examples = column.examples.map((one) => ({ ...ofFit(one), id: textOf(one.id, "int") }));
+    body.column = { ...withOthers(column), examples };
+  }
+  return body;
+}
+
+function ofRecall({ notes, fromOthers, ...more }) {
+  const written = notes.map(({ id, links, pinned, ...note }) => {
+    const body = { ...withOthers(note), id: textOf(id, "int") };
+    if (pinned) body.pinned = true;
+    if (links.length) body.links = links.map((link) => textOf(link, "int"));
+    return body;
+  });
+  return { ...withOthers(more), from_others: fromOthers, notes: written };
+}
+
 /** The client has an empty list, or null after a repeated answer, for a missing member. */
-function ofAdded({ addedFields, secondLinks }) {
+function ofAdded({ addedFields, secondLinks, notes }) {
   const added = (addedFields ?? []).map(({ visibleToRoles, writableByRoles, ...more }) =>
     withOthers({ ...more, visible_to_roles: visibleToRoles, writable_by_roles: writableByRoles }),
   );
   const body = {};
   if (added.length) body.added_fields = added;
   if (secondLinks?.length) body.second_links = secondLinks.map(withOthers);
+  if (notes?.length) {
+    body.notes = notes.map(({ id, ...note }) => ({ ...withOthers(note), id: textOf(id, "int") }));
+  }
   return body;
 }
 
@@ -310,6 +455,7 @@ function hasPath(body, path) {
 function kindOf({ status, code }) {
   if (code === "record_changed") return sdk.RecordChangedError;
   if (code === "roles_can_use") return sdk.RolesCanUseError;
+  if (code === "note_exists") return sdk.NoteExistsError;
   if ([401, 403].includes(status)) return sdk.AuthError;
   if ([429, 503].includes(status)) return sdk.BusyError;
   return status < 500 ? sdk.RequestError : sdk.ServerError;
@@ -331,11 +477,24 @@ function problems(wanted, status, body) {
   return found;
 }
 
-/** The error can repeat the id that the client sent. */
+/** The error can repeat the ids that the client sent. */
 function withoutId(source, body) {
-  const id = source.json?.changes?.[0]?.id ?? queryOf(source).get("id");
-  const text = JSON.stringify(body);
-  return id ? text.replace(new RegExp(`(record|orders) ${id}(?![0-9])`, "g"), "$1 $id") : text;
+  const isLoad = pathOf(source) === "/v1/load";
+  const changes = (isLoad ? loadOf(source).changes : source.json?.changes) ?? [];
+  const ids = [queryOf(source).get("id"), ...changes.map((change) => change.id)];
+  let text = JSON.stringify(body);
+  for (const id of new Set(ids)) {
+    if (!id) continue;
+    text = text.replace(new RegExp(`(record|orders) ${id}(?![0-9])`, "g"), "$1 $id");
+  }
+  return text;
+}
+
+/** Each server gives a role another version of the schema. */
+function samePart({ status, body }) {
+  if (!body || !Object.hasOwn(body, "caller")) return { status, body };
+  const { version: _, ...more } = body;
+  return { status, body: more };
 }
 
 /** Starts a server with the data of `setup.json`. Returns a function for its clients. */
@@ -373,10 +532,7 @@ function prepare(source, clientOf) {
   );
   if (source.name.startsWith("floats: ") && source.parts) {
     // Later cases need this change. The client writes the same number with fewer digits.
-    const texts = source.parts.map((part) =>
-      isObject(part) ? part.repeat.repeat(part.times) : part,
-    );
-    source.json = JSON.parse(texts.join(""));
+    source.json = JSON.parse(bodyOf(source));
     source.headers = [];
   }
   if (CHANGES.includes(source.name)) {
@@ -436,8 +592,11 @@ async function check(t, name) {
     const wrong = got.body ? problems(answer, got.status, got.body) : [];
     const text = withoutId(source, got.body);
     if ((earlier.get(answer.same_as) ?? text) !== text) wrong.push("not the same as earlier");
-    if (otherOf && !isDeepStrictEqual(await send(otherOf(copy), source, ready.action), got)) {
-      wrong.push("hidden data changes the answer");
+    if (otherOf) {
+      const again = await send(otherOf(copy), source, ready.action);
+      if (!isDeepStrictEqual(samePart(again), samePart(got))) {
+        wrong.push("hidden data changes the answer");
+      }
     }
     earlier.set(source.name, text);
     const { status, body } = got;
@@ -468,8 +627,9 @@ test("the copy of the cases has no damage", () => {
 for (const name of files.map((file) => file.slice(0, -".json".length)).sort()) {
   if (name === "setup") continue;
   if (OTHER_FILES.includes(name)) {
-    test(`${name}.json is for an address that the client does not have`, () => {
-      assert.ok(read(name).cases.some((source) => OTHER_PATHS.includes(pathOf(source))));
+    test(`${name}.json has keys that the client selects itself`, () => {
+      const isKey = ([header]) => header === "Idempotency-Key";
+      assert.ok(read(name).cases.some(({ headers = [] }) => headers.some(isKey)));
     });
   } else {
     test(`${name}.json`, (t) => check(t, name));

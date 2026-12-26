@@ -35,6 +35,8 @@ test("SDK-13: a write is sent one time", async (t) => {
     (client) => client.write(WRITE),
     (client) => client.uploadFile("a", 1, "f", { name: "n", content: Buffer.from("x") }),
     (client) => client.backup(),
+    (client) => client.remember("a", "b"),
+    (client) => client.forget(1, 1),
   ];
   for (const [name, [data, options]] of Object.entries(answers)) {
     for (const write of writes) {

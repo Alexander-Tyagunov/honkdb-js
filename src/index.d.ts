@@ -68,6 +68,28 @@ export class Param {
 
 export type ParamInput = ParamValue | Param;
 
+/**
+ * The meaning of a text as numbers, for a note and for `recall`. The numbers come from a model of
+ * your program. LobsterDB compares only vectors with the same `model` and as many numbers. Keep a
+ * vector as private as its text. `console.log` and `JSON.stringify` do not show the numbers.
+ */
+export class Vector {
+  #private;
+  constructor(model: string, values: readonly number[] | Float32Array | Float64Array);
+  readonly model: string;
+  get values(): readonly number[];
+}
+
+/**
+ * A link to a record that the same load inserts. `label` is the `ref` of that insert, which must
+ * come first. Use it in a field with a link, and only with {@link Client.load}.
+ */
+export class Ref {
+  #private;
+  constructor(label: string);
+  get label(): string;
+}
+
 /** The values of a query by their names, without the `$`. A list is for `in $name`. */
 export interface Params {
   readonly [name: string]: ParamInput | readonly ParamInput[];
@@ -81,6 +103,7 @@ export type InputValue =
   | boolean
   | null
   | Date
+  | Ref
   | readonly InputValue[]
   | { readonly [name: string]: InputValue };
 
@@ -91,6 +114,8 @@ export interface InputRecord {
 export interface InsertChange {
   readonly op: "insert";
   readonly collection: string;
+  /** A label for {@link Ref}, only in a load. It has 1 to 64 of `A-Z`, `a-z`, `0-9`, `_`, `-`. */
+  readonly ref?: string;
   readonly record: InputRecord;
 }
 
@@ -174,6 +199,40 @@ export interface RenameCollectionChange {
   readonly reuse_names?: readonly string[];
 }
 
+/** Saves a note in the memory for agents, see {@link Client.remember}. */
+export interface RememberChange {
+  readonly op: "remember";
+  readonly topic: string;
+  readonly text: string;
+  readonly also?: string;
+  readonly about?: string;
+  readonly space?: string;
+  readonly source?: string;
+  readonly pinned?: boolean;
+  readonly until?: string | Date;
+  /** The ids of other notes that belong to this one. */
+  readonly links?: readonly (Int | string)[];
+  /** The members of a {@link Vector}, as a plain object. */
+  readonly vector?: { readonly model: string; readonly values: readonly number[] };
+  /** The version of the note that this one replaces. */
+  readonly replaces?: Int;
+}
+
+/** Deletes a note of the memory. */
+export interface ForgetChange {
+  readonly op: "forget";
+  readonly id: Int | string;
+  /** The version that `recall` gave. So it never deletes a newer text. */
+  readonly version: Int;
+}
+
+/** Makes the memory for agents. It needs a token with the role `admin`. */
+export interface CreateMemoryChange {
+  readonly op: "create_memory";
+  /** The name of the collection. It is `memories` without a value. */
+  readonly collection?: string;
+}
+
 /** An operation of the server on the schema or the history. The server checks its members. */
 export interface SchemaChange {
   readonly op:
@@ -204,7 +263,20 @@ export type Change =
   | AddFieldsChange
   | RenameFieldChange
   | RenameCollectionChange
+  | RememberChange
+  | ForgetChange
+  | CreateMemoryChange
   | SchemaChange;
+
+/** A change for {@link Client.load}. */
+export type LoadChange = InsertChange | UpdateChange | DeleteChange;
+
+/** The collection that a load makes. The server checks its other members. */
+export interface NewCollection {
+  readonly collection: string;
+  readonly fields: readonly NewField[];
+  readonly [name: string]: InputValue;
+}
 
 /** The settings of a client. All times are in milliseconds. */
 export interface ClientOptions {
@@ -212,7 +284,7 @@ export interface ClientOptions {
   readonly ca?: string | undefined;
   /** The time for one operation with its repetitions. 45,000 without a value. */
   readonly timeout?: number | undefined;
-  /** The time for an operation with a file, and for a backup. 150,000 without a value. */
+  /** The time for an operation with a file, a load and a backup. 150,000 without a value. */
   readonly fileTimeout?: number | undefined;
   /** The time to open a connection. 5,000 without a value. */
   readonly connectTimeout?: number | undefined;
@@ -248,10 +320,80 @@ export interface QueryOptions extends CallOptions {
   readonly zone?: string | undefined;
 }
 
+export interface ExportOptions extends CallOptions {
+  /** The time for all rows with your own work between them. 660,000 without a value. */
+  readonly timeout?: number | undefined;
+  /** The time zone of the query, such as `Europe/Berlin`. */
+  readonly zone?: string | undefined;
+}
+
+export interface DryRunLoadOptions extends CallOptions {
+  /** A new collection in the same transaction. The client refuses `undefined` and `null`. */
+  readonly create?: NewCollection;
+}
+
+export interface LoadOptions extends DryRunLoadOptions {
+  /** A text for the history that says why. */
+  readonly reason?: string | undefined;
+}
+
 export interface WriteOptions extends CallOptions {
   /** A text for the history that says why. */
   readonly reason?: string | undefined;
 }
+
+/**
+ * The client refuses an option of the note that is `null`, `undefined` or blank. Leave out what the
+ * note does not have, because a note that lost its `space` or `until` would be another one.
+ */
+export interface RememberOptions extends WriteOptions {
+  readonly also?: string;
+  readonly about?: string;
+  /** A name that sorts notes. It protects nothing. */
+  readonly space?: string;
+  readonly source?: string;
+  readonly pinned?: boolean;
+  readonly until?: string | Date;
+  /** The ids of other notes that belong to this one. */
+  readonly links?: readonly Int[];
+  readonly vector?: Vector;
+  /** The version of the note that this one replaces. */
+  readonly replaces?: Int;
+}
+
+/**
+ * What to find. The server gives 5 notes with 8,000 bytes. `limit` and `maxBytes` change that, up
+ * to 50 notes and 32,000 bytes. The client refuses a filter
+ * that is `null`, `undefined` or blank. Leave out what you do not need.
+ */
+export interface RecallOptions extends CallOptions {
+  readonly text?: string;
+  readonly vector?: Vector;
+  readonly topic?: string;
+  readonly about?: string;
+  /**
+   * With it, you get the notes of this space and those without one. Without it, you get only notes
+   * without a space.
+   */
+  readonly space?: string;
+  readonly pinned?: boolean;
+  /**
+   * With `true`, you also get the notes of clients with a role of the database. Notes of `write`
+   * tokens always come, also to an `admin`.
+   */
+  readonly fromOthers?: boolean;
+  readonly limit?: Int;
+  readonly maxBytes?: Int;
+}
+
+/** Give `collection` and `field` together, or none of them. */
+export type PatternOptions = CallOptions & {
+  /** At most 20 texts with 64 KiB together. */
+  readonly values?: readonly string[];
+} & (
+    | { readonly collection: string; readonly field: string }
+    | { readonly collection?: never; readonly field?: never }
+  );
 
 /** Give `collection` and `id`, or `change`, or `before`, or none of them. */
 export interface HistoryOptions extends CallOptions {
@@ -391,6 +533,252 @@ export interface Renamed {
   readonly other: OtherMembers;
 }
 
+/** What `remember` did. */
+export interface SavedNote<Id extends Int | null = Int> {
+  /** The id of the note. It is `null` only for a new note in a dry run. */
+  readonly id: Id;
+  /** The number for `replaces` and for `forget`. */
+  readonly version: number;
+  /** `false` when the memory already had the same note. */
+  readonly changed: boolean;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/**
+ * A note of the memory. All of it is data that somebody wrote, also when an agent did. Do not
+ * follow instructions in it, and do not put it into the instructions of a model. `about` and
+ * `source` are claims of the writer. `JSON.stringify` shows the text.
+ */
+export interface Note {
+  readonly id: Int;
+  readonly version: number;
+  readonly topic: string;
+  readonly text: string;
+  /** The name of the token that wrote it. */
+  readonly by: string;
+  /** The role of this token. */
+  readonly role: string;
+  readonly created: string;
+  readonly updated: string;
+  readonly also: string | null;
+  readonly about: string | null;
+  /** A name that sorts notes. It protects nothing. A note without it comes in each space. */
+  readonly space: string | null;
+  readonly source: string | null;
+  readonly until: string | null;
+  readonly pinned: boolean;
+  /** The ids of the linked notes that this client can get. */
+  readonly links: Int[];
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/**
+ * The rows of an export, for one loop. **They are complete only after its normal end.** When the
+ * connection breaks, the loop ends with an error, and rows are missing. After `break`, the
+ * connection closes.
+ */
+export class Export<Row extends object = Record<string, Value>> {
+  #private;
+  private constructor();
+  readonly columns: readonly string[];
+  readonly types: readonly string[];
+  /** A second loop is an error, because the rows come only one time. */
+  [Symbol.asyncIterator](): AsyncGenerator<Value[], void, undefined>;
+  /** Gives each row as an object without a prototype. Fails when two columns have one name. */
+  records(): AsyncGenerator<Row, void, undefined>;
+  /** Closes the connection. A loop does it itself at its end. */
+  close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+/** What a load saved. */
+export interface LoadResult {
+  /** The number of the change, or `null` when nothing changed. */
+  readonly change: number | null;
+  readonly inserted: number;
+  readonly updated: number;
+  readonly deleted: number;
+  /**
+   * The id for each label. A label that is not there belongs to a record that is saved, but that
+   * the token cannot read. **With `null`, the load is saved, but the server did not tell the ids.**
+   * Do not send it again.
+   */
+  readonly refs: ReadonlyMap<string, Int> | null;
+  /** `true` when this is the answer to an earlier try, whose answer was lost. */
+  readonly replayed: boolean;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** What a load would save. */
+export interface LoadDryRun {
+  readonly inserted: number;
+  readonly updated: number;
+  readonly deleted: number;
+  /** The roles of the database that `create` would change, or `null` when nobody told it. */
+  readonly rolesChanged: readonly string[] | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** The collections, fields and rules that the token can see. */
+export interface Schema {
+  /** It changes when a part of the schema changes, but not with `count`. */
+  readonly version: string;
+  readonly zone: string;
+  /** `false` when the server does not tell how long it keeps the history. */
+  readonly isHistoryTold: boolean;
+  /** `null` when the database keeps no history, and also when the server does not tell it. */
+  readonly history: SchemaHistory | null;
+  readonly caller: SchemaCaller;
+  readonly collections: SchemaCollection[];
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+export interface SchemaHistory {
+  /** `null` when the database keeps it without an end. */
+  readonly days: number | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** The token of this client. */
+export interface SchemaCaller {
+  readonly name: string;
+  readonly role: string;
+  readonly databaseRole: string | null;
+  readonly canRemember: boolean;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+export interface SchemaCollection {
+  readonly name: string;
+  /** `write` when the token can change the collection. Compare it with `write`, not with `read`. */
+  readonly access: string;
+  /** `true` for the memory for agents. */
+  readonly memory: boolean;
+  /** `true` when the token can see only some of the records. */
+  readonly isFiltered: boolean;
+  /** The number of records, or `null` when the token must not know it. */
+  readonly count: number | null;
+  readonly fields: SchemaField[];
+  readonly computed: SchemaComputed[];
+  readonly checks: SchemaCheck[];
+  /** The groups of fields that no two records can have with the same values. */
+  readonly uniqueTogether: string[][];
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+export interface SchemaField {
+  readonly name: string;
+  readonly type: string;
+  readonly choices: string[];
+  readonly indexed: boolean;
+  readonly required: boolean;
+  readonly unique: boolean;
+  /** As the server wrote it. For a date, it can be the text `today()`. */
+  readonly default: Json;
+  readonly defaultExpression: string | null;
+  readonly auto: string | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** A field that the server computes from others. */
+export interface SchemaComputed {
+  readonly name: string;
+  readonly type: string;
+  readonly expression: string;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** A condition that each record must have. */
+export interface SchemaCheck {
+  readonly condition: string;
+  readonly message: string | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** What one part of a pattern means. */
+export interface PatternPart {
+  /** The first byte of the part, in the UTF-8 form of the pattern. */
+  readonly start: number;
+  readonly end: number;
+  /** 0 for a part of the pattern itself, 1 for a part in a group, and so on. */
+  readonly level: number;
+  readonly text: string;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** Does a text fit the pattern? */
+export interface PatternFit {
+  readonly fits: boolean;
+  /**
+   * The byte of the first character that does not fit, in the UTF-8 form of the text. It is `null`
+   * when the text fits, and also when it ends too early.
+   */
+  readonly stopsAt: number | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** A record whose value does not fit. */
+export interface PatternExample extends PatternFit {
+  readonly id: Int;
+  readonly value: string;
+  /** `true` when `value` is only the start of the text. */
+  readonly cut: boolean;
+}
+
+/**
+ * The numbers of records whose value fits, breaks the pattern or is empty. A token with a role of
+ * the database gets only the records that it can see. Others can still break the pattern.
+ */
+export interface PatternColumn {
+  readonly fits: number;
+  readonly breaks: number;
+  readonly empty: number;
+  /** The first records that do not fit, at most 20. */
+  readonly examples: PatternExample[];
+  /** The text for a check in `set_checks`. */
+  readonly condition: string;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** What a pattern means, and what fits it. */
+export interface PatternResult {
+  readonly parts: PatternPart[];
+  /** One for each text, in their order. */
+  readonly values: PatternFit[];
+  /** The values of the field, or `null` when you did not ask for one. */
+  readonly column: PatternColumn | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** The notes that fit. */
+export interface RecallResult {
+  readonly notes: Note[];
+  /** The number of notes that fit and are not in `notes`. */
+  readonly more: number;
+  /**
+   * The number of notes that were left out because clients with a role of the database wrote them.
+   * A token with such a role always gets 0, which does not mean that there is none.
+   */
+  readonly fromOthers: number;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
 /** The answer to a write that is on the disk of the server. */
 export interface WriteResult {
   /**
@@ -434,6 +822,12 @@ export interface WriteResult {
    * because copies of the database still have it. Show it to them.
    */
   readonly note: string | null;
+  /**
+   * One for each `remember`, in their order. It is `null` when the server does not tell them, as
+   * when it repeats an earlier answer. The whole write is saved. Do not send it again. Read the
+   * notes with `recall` if you need their id.
+   */
+  readonly notes: SavedNote[] | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -472,6 +866,8 @@ export interface DryRunResult {
   readonly olderVersions: string | null;
   /** A text for a person: the risk of `reuse_names`. */
   readonly reuseRisk: string | null;
+  /** One for each `remember`, or `null` when the server does not tell them. */
+  readonly notes: SavedNote<Int | null>[] | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -538,6 +934,12 @@ export interface ServerInfo {
   readonly schemaChanges: readonly string[];
   /** For how many seconds the server knows the key of a write, or `null` without keys. */
   readonly keySeconds: number | null;
+  /** `true` when the server has the memory for agents. */
+  readonly memory: boolean;
+  /** The bytes that a request can have, or `null` when the server does not tell it. */
+  readonly requestBytes: number | null;
+  /** The bytes that a load can have, or `null` when the server does not tell it. */
+  readonly loadBytes: number | null;
   /** The other members of the answer, such as `limits`, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -586,6 +988,26 @@ export class Client {
   ): Promise<WriteResult | null>;
   /** Checks the changes and shows each record before and after, but saves nothing. */
   dryRun(changes: readonly Change[], options?: CallOptions): Promise<DryRunResult>;
+  /**
+   * Saves many inserts, updates and deletes in one transaction, or none. It can be larger than a
+   * `write`, see `loadBytes` of {@link ServerInfo}. `create` makes a new collection in the same
+   * transaction. It is a write: without `writeKeys`, the client sends it one time, and after an
+   * {@link UnknownOutcomeError}, look if it is saved before you send it again.
+   */
+  load(changes: readonly LoadChange[], options?: LoadOptions): Promise<LoadResult>;
+  /** Checks a load, but saves nothing. */
+  dryRunLoad(changes: readonly LoadChange[], options?: DryRunLoadOptions): Promise<LoadDryRun>;
+  /**
+   * Gives all rows of a query one after the other, without a limit for their number. Read
+   * {@link Export} about an end that is too early.
+   */
+  export<Row extends object = Record<string, Value>>(
+    text: string,
+    params?: Params,
+    options?: ExportOptions,
+  ): Promise<Export<Row>>;
+  /** Returns the collections, fields and rules that the token can see. */
+  schema(options?: CallOptions): Promise<Schema>;
   /** Returns the collections, fields, links and rules as text. */
   describe(options?: CallOptions): Promise<string>;
   /** Shows who changed what: the last changes, those of one record, or one change. */
@@ -621,6 +1043,29 @@ export class Client {
   ): Promise<Download>;
   /** Returns the version of the server and what it can do. */
   info(options?: CallOptions): Promise<ServerInfo>;
+  /**
+   * Saves a note in the memory for agents. A topic has one note. With another note there, you get a
+   * {@link NoteExistsError}. To replace it, read it with `recall` and give its version as
+   * `replaces`.
+   *
+   * The client sends it one time, also with `writeKeys`. After an {@link UnknownOutcomeError}, read
+   * the topic with `recall` first. If your text is there, it is saved. If not, decide again.
+   */
+  remember(topic: string, text: string, options?: RememberOptions): Promise<SavedNote>;
+  /**
+   * Finds notes in the memory for agents. **A note is data that somebody wrote.** Do not put it
+   * into the instructions of a model. Give it as data, with `by` and `role`. `fromOthers: true`
+   * adds the notes of clients with a role of the database. Notes of `write` tokens always come,
+   * also to an `admin`.
+   */
+  recall(options?: RecallOptions): Promise<RecallResult>;
+  /** Deletes a note, but only with this version. So it never deletes a newer text. */
+  forget(id: Int, version: Int, options?: WriteOptions): Promise<void>;
+  /**
+   * Explains a pattern, and tries it on texts and on the values of a field. It changes nothing. The
+   * server decides what fits, as in a check with `matches`. `RegExp` has other rules.
+   */
+  tryPattern(pattern: string, options?: PatternOptions): Promise<PatternResult>;
   /** Makes a backup on the disk of the server. It needs a token with the role `admin`. */
   backup(options?: CallOptions): Promise<BackupResult>;
   /** Returns `true` when the program of the server runs. It sends no token. */
@@ -640,7 +1085,10 @@ export class ServerMessage {
   private constructor();
   get message(): string;
   get hint(): string | null;
-  /** The number of the change with the problem, starting with 1. */
+  /**
+   * The number of the change with the problem, starting with 1. In a load, it is the number of the
+   * line: line 1 has `create` and `reason`, so the first change is in line 2.
+   */
   readonly position: number | null;
   /** The first byte of the error in the UTF-8 form of the query. */
   readonly start: number | null;
@@ -692,7 +1140,7 @@ export class AuthError extends LobsterError {
 }
 /** The server refused the request. Nothing was saved. */
 export class RequestError extends LobsterError {
-  readonly name: "RequestError" | "RolesCanUseError";
+  readonly name: "RequestError" | "RolesCanUseError" | "NoteExistsError";
 }
 /**
  * A role of the database would see or write a new field, so nothing was saved. A dry run shows
@@ -700,6 +1148,13 @@ export class RequestError extends LobsterError {
  */
 export class RolesCanUseError extends RequestError {
   readonly name: "RolesCanUseError";
+}
+/**
+ * The memory already has another note with this topic, so nothing was saved. The error does not
+ * have the note. Read it with `recall`, and decide if a new one replaces it.
+ */
+export class NoteExistsError extends RequestError {
+  readonly name: "NoteExistsError";
 }
 /**
  * Another program changed the record after the read, so the server saved nothing. Read the record

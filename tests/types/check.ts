@@ -43,6 +43,13 @@ export async function good(): Promise<void> {
     { op: "add_fields", collection: "a", fields: [], fill: { m: 1n }, roles_can_use: true },
     { op: "rename_field", collection: "a", field: "m", to: "k" },
     { op: "rename_collection", collection: "a", to: "b", reuse_names: ["b"] },
+    { op: "remember", topic: "a", text: "b", pinned: true, until: new Date(), replaces: 1 },
+    { op: "forget", id: 1n, version: 2 },
+    { op: "forget", id: "1", version: 2n },
+    { op: "create_memory", collection: "memory" },
+    { op: "create_memory" },
+    { op: "remember", topic: "a", text: "b", links: [1n, "2"] },
+    { op: "remember", topic: "a", text: "b", vector: { model: "m", values: [1] } },
   ];
   const saved = await client.write(changes, { reason: "x", timeout: 5, signal });
   same<typeof saved.insertedIds, (number | bigint | null)[]>(true);
@@ -61,6 +68,45 @@ export async function good(): Promise<void> {
   same<sdk.AddedField["visibleToRoles"], readonly string[] | boolean | null>(true);
   same<typeof tried.other, sdk.OtherMembers>(true);
   same<(typeof tried.records)[0]["after"], sdk.RecordValues | null>(true);
+  same<typeof saved.notes, sdk.SavedNote[] | null>(true);
+  same<typeof tried.notes, sdk.SavedNote<number | bigint | null>[] | null>(true);
+  const options = { about: "a", until: "2027-01-01", replaces: 1n, reason: "x", timeout: 5 };
+  const kept = await client.remember("a", "b", options);
+  same<typeof kept.id, number | bigint>(true);
+  const vector = new sdk.Vector("m", new Float32Array([1]));
+  same<typeof vector.values, readonly number[]>(true);
+  await client.remember("a", "b", { links: [kept.id], vector });
+  await client.recall({ vector: new sdk.Vector("m", [1, 2]) });
+  same<sdk.Note["links"], (number | bigint)[]>(true);
+  const found = await client.recall({ text: "a", fromOthers: true, limit: 5, maxBytes: 5, signal });
+  same<typeof found.notes, sdk.Note[]>(true);
+  same<sdk.Note["about"], string | null>(true);
+  const pattern = await client.tryPattern("a", { values: ["b"], timeout: 5 });
+  same<typeof pattern.column, sdk.PatternColumn | null>(true);
+  same<sdk.PatternExample["stopsAt"], number | null>(true);
+  await client.tryPattern("a", { collection: "a", field: "b" });
+  const rows = await client.export<{ id: number }>("a", { b: 1 }, { zone: "UTC", timeout: 5 });
+  for await (const row of rows) same<typeof row, Value[]>(true);
+  for await (const row of rows.records()) same<typeof row, { id: number }>(true);
+  await rows.close();
+  await using more = await client.export("a");
+  same<typeof more.columns, readonly string[]>(true);
+  const people = [
+    { op: "insert", collection: "a", ref: "b", record: { c: 1 } },
+    { op: "insert", collection: "a", record: { d: new sdk.Ref("b") } },
+  ] as const;
+  const create = { collection: "a", fields: [{ name: "c", type: "int" }] };
+  const loaded = await client.load(people, { create, reason: "x", signal });
+  same<typeof loaded.refs, ReadonlyMap<string, sdk.Int> | null>(true);
+  same<typeof loaded.inserted, number>(true);
+  const checked = await client.dryRunLoad(people, { create });
+  same<typeof checked.rolesChanged, readonly string[] | null>(true);
+  const schema = await client.schema({ timeout: 5 });
+  same<typeof schema.history, sdk.SchemaHistory | null>(true);
+  same<sdk.SchemaField["default"], sdk.Json>(true);
+  same<sdk.ServerInfo["loadBytes"], number | null>(true);
+  same<void, Awaited<ReturnType<typeof client.forget>>>(true);
+  await client.forget(kept.id, kept.version, { reason: "x" });
   const page = await client.history({ collection: "products", id: 1, limit: 5 });
   same<typeof page.entries, sdk.HistoryEntry[]>(true);
   for await (const entry of client.iterateHistory({ pageSize: 5 })) {
@@ -77,6 +123,7 @@ export async function good(): Promise<void> {
   const info = await client.info({ timeout: 5 });
   same<typeof info.schemaChanges, readonly string[]>(true);
   same<typeof info.keySeconds, number | null>(true);
+  same<typeof info.memory, boolean>(true);
   const inMemory = await client.downloadFile("products", 1, "manual");
   same<typeof inMemory.content, Uint8Array>(true);
   const inFile = await client.downloadFile("products", 1, "manual", { to: "x", timeout: 1 });
@@ -104,6 +151,7 @@ export function errors(error: unknown): string | null {
     sdk.BusyError,
     sdk.ConfigError,
     sdk.ConnectionFailed,
+    sdk.NoteExistsError,
     sdk.ProtocolError,
     sdk.RequestAborted,
     sdk.RequestError,
@@ -119,6 +167,7 @@ export function errors(error: unknown): string | null {
 export function kindOf(error: sdk.LobsterError): string {
   if (error instanceof sdk.AuthError) return "auth";
   if (error instanceof sdk.RolesCanUseError) return "ask a person";
+  if (error instanceof sdk.NoteExistsError) return "recall";
   if (error instanceof sdk.RequestError) return "refused";
   if (error instanceof sdk.BusyError) return `busy ${error.code}`;
   if (error instanceof sdk.RequestAborted) return `stopped ${error.code}`;
@@ -157,6 +206,22 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "insert", collection: "products" }]);
   // @ts-expect-error A delete needs an id.
   await client.write([{ op: "delete", collection: "products" }]);
+  // @ts-expect-error An export has no limit for the rows.
+  await client.export("a", {}, { maxRows: 5 });
+  // @ts-expect-error A load has only inserts, updates and deletes.
+  await client.load([{ op: "undo", change: 1 }]);
+  // @ts-expect-error A collection that got lost must not be undefined.
+  await client.load([], { create: undefined });
+  // @ts-expect-error A dry run has no reason.
+  await client.dryRunLoad([], { reason: "x" });
+  // @ts-expect-error A label is a text.
+  new sdk.Ref(1);
+  // @ts-expect-error A field needs its collection.
+  await client.tryPattern("a", { field: "b" });
+  // @ts-expect-error The name of the field must not be undefined.
+  await client.tryPattern("a", { collection: "a", field: undefined });
+  // @ts-expect-error The numbers and the model make a Vector.
+  await client.recall({ vector: [1] });
   // @ts-expect-error A new name is necessary.
   await client.write([{ op: "rename_field", collection: "a", field: "b" }]);
   // @ts-expect-error The old names are a list.
@@ -215,6 +280,29 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "add_fields", collection: "a", fields, roles_can_use: null }]);
   // @ts-expect-error There is no such member.
   await client.write([{ op: "add_fields", collection: "a", fields, required: false }]);
+  // @ts-expect-error A version is necessary.
+  await client.forget(1);
+  // @ts-expect-error A version that got lost is not a forget with any version.
+  await client.write([{ op: "forget", id: 1, version: undefined }]);
+  // @ts-expect-error The same, with null.
+  await client.write([{ op: "forget", id: 1, version: null }]);
+  // @ts-expect-error A write needs the version too.
+  await client.write([{ op: "forget", id: 1 }]);
+  // @ts-expect-error A filter that got lost is not one that is left out.
+  await client.recall({ space: undefined });
+  // @ts-expect-error A note that lost its space is for everybody.
+  await client.remember("a", "b", { space: undefined });
+  // @ts-expect-error The same in a write.
+  await client.write([{ op: "remember", topic: "a", text: "b", until: undefined }]);
+  // @ts-expect-error A version that got lost is not a new note.
+  await client.remember("a", "b", { replaces: undefined });
+  // @ts-expect-error A note needs a text.
+  await client.remember("a");
+  // @ts-expect-error The names are those of JavaScript.
+  await client.recall({ max_bytes: 5 });
+  const dry = await client.dryRun([]);
+  // @ts-expect-error A new note in a dry run has no id.
+  await client.forget(dry.notes![0]!.id, 1);
   const { rows, columns } = await client.query("products");
   // @ts-expect-error A value of an answer has no known type.
   const text: string = rows[0]![0];

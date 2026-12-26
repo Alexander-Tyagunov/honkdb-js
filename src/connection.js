@@ -218,7 +218,7 @@ function checkHead(answer, response) {
       ? /^[0-9]{1,15}$/.test(length ?? "")
       : length === undefined && coding.toLowerCase() === "chunked";
   if (!isClear) throw wrong("the length of the answer is not clear");
-  if (Number(length) > answer.maxBody) throw answer.tooLarge();
+  if (answer.isTooLong(Number(length))) throw answer.tooLarge();
 }
 
 /** Is the head one that LobsterDB sends? After any other answer, the connection closes. */
@@ -264,6 +264,10 @@ export class Answer {
 
   get body() {
     return this.#body.subarray(0, this.#size);
+  }
+
+  isTooLong(size) {
+    return size > this.maxBody;
   }
 
   tooLarge() {
@@ -313,16 +317,83 @@ function read(response, answer, accept, done) {
   });
 }
 
+/**
+ * Reads the rows of an export into `answer`, and stops after each part with a complete line.
+ * `accept` runs with the first one. Then `done` gets an object: `more(signal)` waits for the next
+ * line or for the end, and `stop()` closes the connection.
+ */
+function readParts(response, answer, accept, done, stop) {
+  checkHead(answer, response);
+  let failure = null;
+  let waiting = ({ reject }) => {
+    if (reject) done(reject);
+    else done(null, false, false, { more, stop });
+  };
+  const tell = (error = null) => {
+    failure ??= error;
+    const now = waiting;
+    waiting = null;
+    now?.({ reject: failure });
+    // Not before, because `done` does nothing after it.
+    if (failure) stop();
+  };
+  function more(signal) {
+    return waitFor(signal, (resolve, reject) => {
+      waiting = ({ reject: error }) => (error ? reject(error) : resolve());
+      if (failure || answer.isReady) tell();
+      else response.resume();
+      return stop;
+    });
+  }
+  let isFirst = true;
+  const go = () => {
+    try {
+      if (isFirst) accept(answer);
+      isFirst = false;
+      tell();
+    } catch (error) {
+      tell(error);
+    }
+  };
+  response.on("data", (part) => {
+    try {
+      answer.add(part);
+    } catch (error) {
+      tell(error);
+      return;
+    }
+    if (!answer.isReady) return;
+    response.pause();
+    go();
+  });
+  response.on("error", () => tell(wrong("the answer is not complete")));
+  response.on("end", () => {
+    if (response.rawTrailers.length) {
+      tell(wrong("the answer has headers at its end"));
+      return;
+    }
+    answer.isDone = true;
+    go();
+  });
+}
+
 export class Transport {
   #agent;
+  #exports;
 
   constructor(endpoint, secureContext, limits) {
     this.#agent = new Connections(endpoint, secureContext, limits);
+    // The connection of an export is in use for a long time, so it takes no place of the others.
+    this.#exports = new Connections(endpoint, secureContext, {
+      ...limits,
+      maxConnections: Infinity,
+    });
   }
 
   /** Closes the idle connections now, and the others after their answer. */
   close() {
     this.#agent.close();
+    this.#exports.close();
   }
 
   /**
@@ -331,8 +402,12 @@ export class Transport {
    * no idle connection.
    * `accept(answer)` looks at the complete answer. The connection stays open only if it returns
    * `true`.
+   *
+   * With `isExport`, a good answer is not complete yet, and the result is the object of
+   * `readParts`.
    */
-  async exchange(signal, { method, path, headers, body }, answer, { sending, accept, needsNew }) {
+  async exchange(signal, sent, answer, { sending, accept, needsNew, isExport = false }) {
+    const { method, path, headers, body } = sent;
     if (this.#agent.idle.length && !signal.aborted) {
       // Bytes can wait in the system while the program does other work. Between two turns of
       // `setImmediate`, Node.js reads them, and `refuseData` closes that connection.
@@ -340,7 +415,7 @@ export class Transport {
       await new Promise(setImmediate);
     }
     if (this.#agent.isClosed) throw new ConfigError("client_closed");
-    await waitFor(signal, (resolve, reject) => {
+    return waitFor(signal, (resolve, reject) => {
       let isOver = false;
       let early = 0;
       // Also after its answer has ended, because Node.js then keeps the socket for the next request
@@ -349,7 +424,7 @@ export class Transport {
       const current = { socket: null };
       if (needsNew) this.#agent.closeIdle();
       let request = startRequest({
-        agent: this.#agent,
+        agent: isExport ? this.#exports : this.#agent,
         method,
         path,
         headers: headers(),
@@ -366,14 +441,15 @@ export class Transport {
         // It has the headers, and a tool for errors can record the variables of the next lines.
         request = null;
       };
-      const done = (error, canReuse = false, isCut = false) => {
+      const done = (error, canReuse = false, isCut = false, rest = undefined) => {
         if (isOver) return;
         answer.isCut = isCut;
         // Without the last check, the rest of a request would become the next one.
-        if (error || !canReuse || early || !request.writableFinished) stop();
+        const isGood = rest || (canReuse && !early && request.writableFinished && !isExport);
+        if (error || !isGood) stop();
         isOver = true;
         if (error) reject(error);
-        else resolve();
+        else resolve(rest);
       };
       // The size of the head has a limit. With a limit for the number, Node.js drops the others.
       request.maxHeadersCount = 0;
@@ -397,7 +473,9 @@ export class Transport {
       });
       request.on("response", (response) => {
         try {
-          read(response, answer, accept, done);
+          const isLong = isExport && response.statusCode === 200;
+          if (isLong) readParts(response, answer, accept, done, stop);
+          else read(response, answer, accept, done);
         } catch (error) {
           done(error);
         }

@@ -9,6 +9,7 @@ import {
   BusyError,
   ConnectionFailed,
   LobsterError,
+  NoteExistsError,
   ProtocolError,
   RecordChangedError,
   RequestAborted,
@@ -19,6 +20,7 @@ import {
   UnknownOutcomeError,
 } from "./errors.js";
 import { Answer, CHECK_FAILED } from "./connection.js";
+import { ExportAnswer } from "./export.js";
 import { checkSignal, checkTime } from "./settings.js";
 import { follow } from "./wait.js";
 
@@ -29,9 +31,9 @@ export const NOT_SAVED = new Set(
     "invalid_request invalid_query invalid_input invalid_value unknown_name unauthorized " +
     "forbidden not_allowed not_found record_not_found method_not_allowed request_timeout " +
     "id_exists not_unique broken_link backup_running no_backup_dir cursor_expired key_reused " +
-    "record_changed roles_can_use request_too_large wrong_host required check_failed " +
-    "query_too_large query_timeout result_too_large write_too_large rate_limited busy " +
-    "disk_full same_name owner_only name_retired too_many_renames"
+    "record_changed roles_can_use note_exists request_too_large wrong_host required " +
+    "check_failed query_too_large query_timeout result_too_large write_too_large " +
+    "rate_limited busy disk_full same_name owner_only name_retired too_many_renames"
   ).split(" "),
 );
 // An earlier try with the same key saved the write. Without a key, it says nothing clear.
@@ -64,6 +66,9 @@ function refusal({ operation }, answer) {
     code ??= status === 429 ? "rate_limited" : null;
   } else if (status === 409 && code === "record_changed") {
     Kind = RecordChangedError;
+  } else if (status === 409 && code === "note_exists") {
+    Kind = NoteExistsError;
+    detail = "nothing was saved. Read the note with recall before you replace it";
   } else if (status === 409 && code === "roles_can_use") {
     Kind = RolesCanUseError;
     detail =
@@ -78,6 +83,9 @@ function refusal({ operation }, answer) {
   return new Kind(code, { operation, status, detail, requestId, server: message });
 }
 
+/** A code of another version of the API could have another meaning. */
+export const isOfThisApi = ({ headers }) => headers.get("lobster-api-version") === "1";
+
 /**
  * Is it an error of LobsterDB that says that nothing was saved? A proxy between the client and the
  * server can send the same status after the server saved the data, so the status is not sufficient.
@@ -85,7 +93,7 @@ function refusal({ operation }, answer) {
  */
 function saysNotSaved(answer) {
   const { code } = readServerError(answer);
-  if (!NOT_SAVED.has(code) || !answer.headers.has("lobster-api-version")) return false;
+  if (!NOT_SAVED.has(code) || !isOfThisApi(answer)) return false;
   const { status } = answer;
   if (status >= 400 && status < 500) return true;
   return (status === 503 && code === "busy") || (status === 507 && code === "disk_full");
@@ -114,6 +122,8 @@ export class Call {
   wasSent = false;
   /** After an answer to another request, the next attempt opens a connection of its own. */
   needsNew = false;
+  /** The connection of an export, or `null`. */
+  kept = null;
   #controller = new AbortController();
   #start = clocks.now();
   #time;
@@ -128,7 +138,7 @@ export class Call {
 
   constructor(request, { timeout, signal }, limits) {
     this.request = request;
-    const usual = request.isFile ? limits.fileTimeout : limits.timeout;
+    const usual = request.isFile ? limits.fileTimeout : (request.time ?? limits.timeout);
     const time = timeout === undefined ? usual : checkTime(timeout);
     const outer = checkSignal(signal);
     const most = request.isLook ? 1 : limits.retries;
@@ -150,6 +160,19 @@ export class Call {
   stop() {
     clearTimeout(this.#timer);
     this.#release?.();
+  }
+
+  /** The program reads the rest of the answer from this connection, see `readParts`. */
+  keep(rest) {
+    if (!rest) return;
+    this.kept = rest;
+    // The connection keeps the program alive while it waits for a row, and nothing else does.
+    this.#timer.unref();
+  }
+
+  /** Throws when the time is over, also when the timer did not run yet. */
+  checkTime() {
+    if (this.left() <= 0) throw new RequestTimeout();
   }
 
   left() {
@@ -181,8 +204,14 @@ export class Call {
 
   // A new value for each attempt. Thus a late answer to the last one does not fit either.
   answer(check = randomBytes(16).toString("hex")) {
-    const { maxAnswer, isFile } = this.request;
+    const { maxAnswer, isFile, isExport } = this.request;
+    if (isExport) return new ExportAnswer(maxAnswer, this.#maxValues, check);
     return new Answer(maxAnswer, this.#maxValues, check, isFile);
+  }
+
+  /** Did the server get a key with which it knows this write again? */
+  get hasKey() {
+    return false;
   }
 
   /**
@@ -191,6 +220,8 @@ export class Call {
    */
   accept(answer) {
     if (answer.status !== 200) return readServerError(answer).code !== null && this.#reuse;
+    // The server repeats only the answer to a write with a key.
+    if (!this.hasKey) answer.headers.delete("lobster-replayed");
     this.#value = this.request.decode(answer);
     return this.#reuse;
   }
