@@ -346,6 +346,15 @@ export interface RecallOptions extends CallOptions {
   readonly maxBytes?: Int;
 }
 
+/** Give `collection` and `field` together, or none of them. */
+export type PatternOptions = CallOptions & {
+  /** At most 20 texts with 64 KiB together. */
+  readonly values?: readonly string[];
+} & (
+    | { readonly collection: string; readonly field: string }
+    | { readonly collection?: never; readonly field?: never }
+  );
+
 /** Give `collection` and `id`, or `change`, or `before`, or none of them. */
 export interface HistoryOptions extends CallOptions {
   readonly collection?: string | undefined;
@@ -521,6 +530,65 @@ export interface Note {
   readonly pinned: boolean;
   /** The ids of the linked notes that this client can get. */
   readonly links: Int[];
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** What one part of a pattern means. */
+export interface PatternPart {
+  /** The first byte of the part, in the UTF-8 form of the pattern. */
+  readonly start: number;
+  readonly end: number;
+  /** 0 for a part of the pattern itself, 1 for a part in a group, and so on. */
+  readonly level: number;
+  readonly text: string;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** Does a text fit the pattern? */
+export interface PatternFit {
+  readonly fits: boolean;
+  /**
+   * The byte of the first character that does not fit, in the UTF-8 form of the text. It is `null`
+   * when the text fits, and also when it ends too early.
+   */
+  readonly stopsAt: number | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** A record whose value does not fit. */
+export interface PatternExample extends PatternFit {
+  readonly id: Int;
+  readonly value: string;
+  /** `true` when `value` is only the start of the text. */
+  readonly cut: boolean;
+}
+
+/**
+ * The numbers of records whose value fits, breaks the pattern or is empty. A token with a role of
+ * the database gets only the records that it can see. Others can still break the pattern.
+ */
+export interface PatternColumn {
+  readonly fits: number;
+  readonly breaks: number;
+  readonly empty: number;
+  /** The first records that do not fit, at most 20. */
+  readonly examples: PatternExample[];
+  /** The text for a check in `set_checks`. */
+  readonly condition: string;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** What a pattern means, and what fits it. */
+export interface PatternResult {
+  readonly parts: PatternPart[];
+  /** One for each text, in their order. */
+  readonly values: PatternFit[];
+  /** The values of the field, or `null` when you did not ask for one. */
+  readonly column: PatternColumn | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -797,6 +865,11 @@ export class Client {
   recall(options?: RecallOptions): Promise<RecallResult>;
   /** Deletes a note, but only with this version. So it never deletes a newer text. */
   forget(id: Int, version: Int, options?: WriteOptions): Promise<void>;
+  /**
+   * Explains a pattern, and tries it on texts and on the values of a field. It changes nothing. The
+   * server decides what fits, as in a check with `matches`. `RegExp` has other rules.
+   */
+  tryPattern(pattern: string, options?: PatternOptions): Promise<PatternResult>;
   /** Makes a backup on the disk of the server. It needs a token with the role `admin`. */
   backup(options?: CallOptions): Promise<BackupResult>;
   /** Returns `true` when the program of the server runs. It sends no token. */

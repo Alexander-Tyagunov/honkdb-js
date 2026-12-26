@@ -81,6 +81,10 @@ export async function good(): Promise<void> {
   const found = await client.recall({ text: "a", fromOthers: true, limit: 5, maxBytes: 5, signal });
   same<typeof found.notes, sdk.Note[]>(true);
   same<sdk.Note["about"], string | null>(true);
+  const pattern = await client.tryPattern("a", { values: ["b"], timeout: 5 });
+  same<typeof pattern.column, sdk.PatternColumn | null>(true);
+  same<sdk.PatternExample["stopsAt"], number | null>(true);
+  await client.tryPattern("a", { collection: "a", field: "b" });
   same<void, Awaited<ReturnType<typeof client.forget>>>(true);
   await client.forget(kept.id, kept.version, { reason: "x" });
   const page = await client.history({ collection: "products", id: 1, limit: 5 });
@@ -182,6 +186,12 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "insert", collection: "products" }]);
   // @ts-expect-error A delete needs an id.
   await client.write([{ op: "delete", collection: "products" }]);
+  // @ts-expect-error A field needs its collection.
+  await client.tryPattern("a", { field: "b" });
+  // @ts-expect-error The name of the field must not be undefined.
+  await client.tryPattern("a", { collection: "a", field: undefined });
+  // @ts-expect-error The numbers and the model make a Vector.
+  await client.recall({ vector: [1] });
   // @ts-expect-error A new name is necessary.
   await client.write([{ op: "rename_field", collection: "a", field: "b" }]);
   // @ts-expect-error The old names are a list.

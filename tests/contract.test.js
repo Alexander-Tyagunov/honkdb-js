@@ -516,6 +516,7 @@ test("only the reads of the contract are sent again", () => {
     remember: requests.remember("a", "b", {}, []),
     forget: requests.forget(1, 1, {}),
     recall: requests.recall({}, []),
+    tryPattern: requests.tryPattern("a", {}, false),
     history: requests.history({}),
     uploadFile: requests.uploadFile("a", 1, "f", { name: "n", content }),
     downloadFile: requests.downloadFile("a", 1, "f"),
@@ -543,6 +544,7 @@ test("the client has each part of the list", () => {
     calls[name] = `/v1/${name}`;
   }
   calls.downloadFile = "/v1/file";
+  calls.tryPattern = "/v1/pattern";
   for (const name of Object.keys(calls)) {
     assert.equal(typeof sdk.Client.prototype[name], "function", name);
   }
@@ -552,5 +554,5 @@ test("the client has each part of the list", () => {
   assert.deepEqual(wanted.filter((name) => !has.includes(name)), []);
   assert.deepEqual(has.filter((name) => !wanted.includes(name) && !later.includes(name)), []);
   const left = later.filter((name) => !has.includes(name));
-  assert.deepEqual(left.sort(), ["/v1/export", "/v1/load", "/v1/pattern", "/v1/schema"]);
+  assert.deepEqual(left.sort(), ["/v1/export", "/v1/load", "/v1/schema"]);
 });

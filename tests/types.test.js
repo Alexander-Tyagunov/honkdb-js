@@ -64,6 +64,17 @@ const BODIES = {
     more: 0,
     from_others: 0,
   },
+  tryPattern: {
+    parts: [{ start: 0, end: 1, level: 0, text: "x" }],
+    values: [{ fits: false, stops_at: 0 }],
+    column: {
+      fits: 1,
+      breaks: 1,
+      empty: 0,
+      examples: [{ id: "1", value: "x", cut: true, fits: false, stops_at: 0 }],
+      condition: "x",
+    },
+  },
 };
 const ERROR = {
   error: { code: "busy", message: "x", hint: "x", position: 1, start: 0, end: 1 },
@@ -80,6 +91,8 @@ const CALLS = {
   remember: (client) => client.remember("a", "b"),
   forget: (client) => client.forget(1, 1),
   recall: (client) => client.recall(),
+  tryPattern: (client) =>
+    client.tryPattern("a", { values: ["b"], collection: "c", field: "d" }),
 };
 const WRITES = ["write", "uploadFile", "backup", "remember", "forget"];
 

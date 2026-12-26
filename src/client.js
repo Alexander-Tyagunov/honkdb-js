@@ -212,6 +212,15 @@ export class Client {
     );
   }
 
+  tryPattern(pattern, options) {
+    const names = ["values", "collection", "field"];
+    // `undefined` is here a name that got lost, and not one that the caller left out.
+    const hasField = "collection" in Object(options) || "field" in Object(options);
+    return this.#start("tryPattern", options, names, (more) =>
+      requests.tryPattern(pattern, more, hasField),
+    );
+  }
+
   backup(options) {
     return this.#start("backup", options, [], requests.backup);
   }

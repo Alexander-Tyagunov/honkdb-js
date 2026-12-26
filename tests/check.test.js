@@ -78,6 +78,7 @@ test("each attempt has a new value", async (t) => {
     () => other.backup(),
     () => other.remember("a", "b"),
     () => other.recall(),
+    () => other.tryPattern("a"),
     () => other.forget(1, 1),
     () => other.health(),
     () => other.ready(),

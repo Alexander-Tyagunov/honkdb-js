@@ -566,6 +566,54 @@ the file has 15 bytes now
   `invalid_value`.
 - **Keep a hash as private as the file.** Who has the hash and a copy of some file can find out that they are the same.
 
+## Try a pattern
+
+`matches` in a query or a check takes a pattern. `tryPattern` explains one, and tries it on texts and on the values of
+a field. It changes nothing.
+
+```js
+import { Client, LobsterError } from "lobsterdb";
+
+const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+try {
+  const { parts, values, column } = await db.tryPattern("[A-Z]{2}", {
+    values: ["DE", "De", "D"],
+    collection: "customers",
+    field: "country",
+  });
+  for (const { level, text } of parts) console.log("  ".repeat(level) + text);
+  for (const { fits, stopsAt } of values) console.log(fits, stopsAt);
+  console.log(`${column.fits} fit, ${column.breaks} do not`);
+} catch (error) {
+  if (!(error instanceof LobsterError)) throw error;
+  console.error(`No answer: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}
+```
+
+```text
+exactly 2 times: a capital letter A-Z
+true null
+false 1
+false null
+5000 fit, 0 do not
+```
+
+- **This part is a draft in LobsterDB.** Names and rules can change.
+- **Ask the server, and not a `RegExp`.** The patterns of JavaScript have other rules, so a text can fit there and
+  not here.
+- `values` in the result has one line for each text, in their order. `stopsAt` is the byte of the first character that
+  does not fit, in the UTF-8 form of the text. When it is `null` and `fits` is `false`, the text ends too early.
+- With `collection` and `field`, `column` has the numbers of records that fit, that do not, and that have no value.
+  `examples` has the first 20 that do not fit. `condition` is the text for a check, for the case that nothing breaks it.
+- **A token with a role of the database gets only the records that it can see.** Others can still break the pattern.
+- The client refuses a collection without a field, and a field without a collection. A name that got lost would look
+  like a field without a problem.
+- One call takes at most 20 texts with 64 KiB together. A pattern has at most 1,000 bytes.
+- `value` of an example and `condition` can be private. `console.log` of a result does not show them.
+
 ## Memory for agents
 
 **This part is a draft in LobsterDB.** Names and rules can change.

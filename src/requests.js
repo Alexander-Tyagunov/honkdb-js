@@ -365,6 +365,29 @@ export function recall(filters, names) {
   return request("recall", "POST", "/v1/recall", decode.decodeRecall, { body });
 }
 
+/** `hasField` tells if the caller gave a name of the field, also when its value got lost. */
+export function tryPattern(pattern, { values = [], collection, field }, hasField) {
+  if (typeof pattern !== "string") refuse("tryPattern", "the pattern must be a text");
+  const texts = Array.isArray(values) ? Array.from(values) : null;
+  if (!texts?.every((value) => typeof value === "string")) {
+    refuse("tryPattern", "values must be a list of texts");
+  }
+  const body = { pattern, values: texts };
+  if (hasField) {
+    // Without the field, the program would believe that its values fit.
+    if ([collection, field].some((name) => typeof name !== "string" || BLANK.test(name))) {
+      refuse(
+        "tryPattern",
+        "give the names of the collection and of the field, or none of them",
+      );
+    }
+    body.column = { collection, field };
+  }
+  const data = writeJson("tryPattern", body);
+  const decodeAnswer = (answer) => decode.decodePattern(answer, texts.length, hasField);
+  return request("tryPattern", "POST", "/v1/pattern", decodeAnswer, { body: data });
+}
+
 export function history({ collection, id, change, before, limit }) {
   const kinds = [collection !== undefined, change !== undefined, before !== undefined];
   if ((collection === undefined) !== (id === undefined) || kinds.filter(Boolean).length > 1) {

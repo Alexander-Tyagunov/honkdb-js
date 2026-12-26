@@ -18,7 +18,7 @@ const CASES = new URL("../conformance/", import.meta.url);
 const MEMBERS = "name method path token json parts headers raw times answer".split(" ");
 const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split(" ");
 // The client has no operation for these. A new address must be here or in `actionOf`.
-const OTHER_PATHS = "/v1/schema /v1/export /v1/load /v1/none /metrics /v1/pattern".split(" ");
+const OTHER_PATHS = "/v1/schema /v1/export /v1/load /v1/none /metrics".split(" ");
 // The cases of these files need requests that the client cannot send, such as a load.
 const OTHER_FILES = ["export", "hidden_schema", "labels", "load", "repeat", "schema"];
 // Later cases need these changes, which have a key.
@@ -110,6 +110,11 @@ function actionOf(source) {
     if (vector) more.vector = new sdk.Vector(vector.model, vector.values);
     return async (client) => ofRecall(await client.recall(more));
   }
+  if (path === "/v1/pattern") {
+    only(json, "pattern", "values", "column");
+    const { pattern, column, ...more } = json;
+    return async (client) => ofPattern(await client.tryPattern(pattern, { ...more, ...column }));
+  }
   if (path === "/v1/history") {
     only(json, "collection", "id", "change", "before", "limit");
     const more = { ...json };
@@ -183,6 +188,16 @@ function ofInfo({ schemaChanges, keySeconds, memory, ...more }) {
   if (memory) body.memory = true;
   if (schemaChanges.length) body.schema_changes = schemaChanges;
   if (keySeconds !== null) body.idempotency = { seconds: keySeconds };
+  return body;
+}
+
+function ofPattern({ parts, values, column, other }) {
+  const ofFit = ({ stopsAt, ...more }) => withOthers({ ...more, stops_at: stopsAt });
+  const body = { parts: parts.map(withOthers), values: values.map(ofFit), ...other };
+  if (column) {
+    const examples = column.examples.map((one) => ({ ...ofFit(one), id: textOf(one.id, "int") }));
+    body.column = { ...withOthers(column), examples };
+  }
   return body;
 }
 

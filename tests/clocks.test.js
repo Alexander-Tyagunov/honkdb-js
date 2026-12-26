@@ -38,6 +38,7 @@ test("without keys, a late request does not go out", async (t) => {
     remember: (client) => client.remember("a", "b"),
     forget: (client) => client.forget(1, 1),
     recall: (client) => client.recall(),
+    tryPattern: (client) => client.tryPattern("a"),
     query: (client) => client.query("b"),
     edit: (client) => client.edit("b", 1, ["n"], () => ({ n: 2 })),
   };

@@ -464,6 +464,61 @@ export function decodeRecall(answer) {
   return hide(found, "notes", "other");
 }
 
+/** Reads if a text fits a pattern. `stopsAt` is `null` when the text fits or ends too early. */
+function fitOf(source) {
+  const fits = field(source, "fits", isFlag);
+  const stopsAt = Object.hasOwn(source, "stops_at") ? field(source, "stops_at", isCount) : null;
+  if (fits && stopsAt !== null) throw invalid("the answer has a text that fits and does not fit");
+  return { fits, stopsAt };
+}
+
+function patternColumnOf(source) {
+  const examples = listOf(source, "examples", isObject).map((one) => {
+    const example = {
+      id: toId(own(one, "id")),
+      value: field(one, "value", isText),
+      cut: field(one, "cut", isFlag),
+      ...fitOf(one),
+      other: others(one, "id", "value", "cut", "fits", "stops_at"),
+    };
+    return hide(example, "value", "other");
+  });
+  const column = {
+    fits: field(source, "fits", isCount),
+    breaks: field(source, "breaks", isCount),
+    empty: field(source, "empty", isCount),
+    examples,
+    condition: field(source, "condition", isText),
+    other: others(source, "fits", "breaks", "empty", "examples", "condition"),
+  };
+  return hide(column, "examples", "condition", "other");
+}
+
+export function decodePattern(answer, count, hasField) {
+  const body = readObject(answer);
+  const parts = listOf(body, "parts", isObject).map((source) => {
+    const part = {
+      start: field(source, "start", isCount),
+      end: field(source, "end", isCount),
+      level: field(source, "level", isCount),
+      text: field(source, "text", isText),
+      other: others(source, "start", "end", "level", "text"),
+    };
+    return hide(part, "text", "other");
+  });
+  const values = listOf(body, "values", isObject).map((source) =>
+    hide({ ...fitOf(source), other: others(source, "fits", "stops_at") }, "other"),
+  );
+  if (values.length !== count) throw invalid("the answer has not one result for each text");
+  if (hasField !== Object.hasOwn(body, "column")) {
+    // Without this check, a program could believe that the field was tried.
+    throw invalid("the answer does not fit the question about a field");
+  }
+  const column = hasField ? patternColumnOf(field(body, "column", isObject)) : null;
+  const other = others(body, "parts", "values", "column");
+  return hide({ parts, values, column, other }, "other");
+}
+
 export function decodeHistory(answer, collection) {
   const body = readObject(answer, (all, place) => isJsonInRecord(all, place, collection));
   const name = Object.hasOwn(body, "states") ? "states" : "changes";
