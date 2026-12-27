@@ -1,12 +1,12 @@
 {
-  "name": "lobsterdb",
+  "name": "honkdb",
   "version": "0.1.0",
   "private": true,
-  "description": "Client for a LobsterDB server, for Node.js, with types for TypeScript",
+  "description": "Client for a HonkDB server, for Node.js, with types for TypeScript",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Alexander-Tyagunov/lobsterdb-js.git"
+    "url": "git+https://github.com/Alexander-Tyagunov/honkdb-js.git"
   },
   "type": "module",
   "engines": {

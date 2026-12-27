@@ -38,7 +38,7 @@ export class ServerMessage {
  * The text of the server can have data, so only `serverMessage()` returns it. `requestId` finds the
  * request in the log of the server.
  */
-export class LobsterError extends Error {
+export class HonkError extends Error {
   static defaultCode = "error";
   #server;
 
@@ -71,17 +71,17 @@ export class LobsterError extends Error {
 }
 
 /** The settings of the client or an argument are not valid. Nothing was changed. */
-export class ConfigError extends LobsterError {
+export class ConfigError extends HonkError {
   static defaultCode = "invalid_argument";
 }
 
 /** There is no connection to the server, or it broke during a read. */
-export class ConnectionFailed extends LobsterError {
+export class ConnectionFailed extends HonkError {
   static defaultCode = "connection_failed";
 }
 
 /** The time for the operation is over. */
-export class RequestTimeout extends LobsterError {
+export class RequestTimeout extends HonkError {
   static defaultCode = "timeout";
 }
 
@@ -89,7 +89,7 @@ export class RequestTimeout extends LobsterError {
  * The `signal` of the caller stopped the operation. The name is `AbortError`, as in other programs.
  * With the code `unknown_outcome`, a write was already sent, and nobody knows if it is saved.
  */
-export class RequestAborted extends LobsterError {
+export class RequestAborted extends HonkError {
   static defaultCode = "aborted";
 
   get name() {
@@ -98,12 +98,12 @@ export class RequestAborted extends LobsterError {
 }
 
 /** The token is not valid, or its role is not sufficient. */
-export class AuthError extends LobsterError {
+export class AuthError extends HonkError {
   static defaultCode = "not_allowed";
 }
 
 /** The server refused the request. Nothing was saved. */
-export class RequestError extends LobsterError {
+export class RequestError extends HonkError {
   static defaultCode = "request_refused";
 }
 
@@ -128,7 +128,7 @@ export class NoteExistsError extends RequestError {
  * `expected` are not those of the record any more. Read the record again before you decide what to
  * write. The error has no values.
  */
-export class RecordChangedError extends LobsterError {
+export class RecordChangedError extends HonkError {
   static defaultCode = "record_changed";
 }
 
@@ -136,7 +136,7 @@ export class RecordChangedError extends LobsterError {
  * The server is busy, or the token sent too many requests. Nothing was saved. The client already
  * repeated a read. It never repeats a write, but the caller can.
  */
-export class BusyError extends LobsterError {
+export class BusyError extends HonkError {
   static defaultCode = "busy";
 }
 
@@ -145,17 +145,17 @@ export class BusyError extends LobsterError {
  * of this call saved it. Since then, the token lost a right that the answer needs. It is no
  * `RequestError` and no `UnknownOutcomeError`.
  */
-export class SavedAnswerUnavailableError extends LobsterError {
+export class SavedAnswerUnavailableError extends HonkError {
   static defaultCode = "saved_answer_unavailable";
 }
 
 /** The server could not complete the request. */
-export class ServerError extends LobsterError {
+export class ServerError extends HonkError {
   static defaultCode = "internal";
 }
 
-/** The answer is not a valid answer of a LobsterDB server. */
-export class ProtocolError extends LobsterError {
+/** The answer is not a valid answer of a HonkDB server. */
+export class ProtocolError extends HonkError {
   static defaultCode = "invalid_answer";
 }
 
@@ -171,7 +171,7 @@ export function tooLarge(what, limit, advice) {
  * A write was sent, and nobody knows if the server saved it. `reason` is the code of the problem.
  * It can also be a code of a later server that this package does not know.
  */
-export class UnknownOutcomeError extends LobsterError {
+export class UnknownOutcomeError extends HonkError {
   static defaultCode = "unknown_outcome";
 
   get reason() {

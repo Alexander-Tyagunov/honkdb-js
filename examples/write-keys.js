@@ -1,8 +1,8 @@
-import { Client, SavedAnswerUnavailableError, UnknownOutcomeError } from "lobsterdb";
+import { Client, SavedAnswerUnavailableError, UnknownOutcomeError } from "honkdb";
 
 const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
 const options = { writeKeys: true };
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN, options);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN, options);
 try {
   const saved = await db.write(changes);
   console.log(saved.replayed ? "saved, and the answer came again" : "saved");

@@ -52,11 +52,11 @@ function request(operation, method, path, decodeAnswer, more = {}) {
 /** Returns the names and the values of the headers in one list, as node:http takes them. */
 export function headersOf(sent, authority, secret, check, more) {
   const { body, contentType, fileName, expectedFile, hasToken } = sent;
-  const headers = ["Host", authority, "User-Agent", "lobsterdb-javascript"];
-  headers.push("Accept-Encoding", "identity", "Lobster-Request-Check", check);
+  const headers = ["Host", authority, "User-Agent", "honkdb-javascript"];
+  headers.push("Accept-Encoding", "identity", "Honk-Request-Check", check);
   if (body) headers.push("Content-Type", contentType, "Content-Length", String(body.length));
-  if (fileName !== null) headers.push("Lobster-File-Name", fileName);
-  if (expectedFile !== null) headers.push("Lobster-File-Expected", expectedFile);
+  if (fileName !== null) headers.push("Honk-File-Name", fileName);
+  if (expectedFile !== null) headers.push("Honk-File-Expected", expectedFile);
   if (hasToken) headers.push("Authorization", secret());
   headers.push(...more);
   return headers;
@@ -158,7 +158,7 @@ function paramsOf(operation, params) {
       // The value stays out of the text. The name is from the program, not from its user.
       refuse(
         operation,
-        `the value of $${name} has no type of LobsterDB. A number must be finite, a whole number ` +
+        `the value of $${name} has no type of HonkDB. A number must be finite, a whole number ` +
           "above 2^53 must be a bigint, a link has no sign and no zeros before it, and a list " +
           "has no lists in it",
       );

@@ -8,7 +8,7 @@ import { connect as connectTls } from "node:tls";
 import {
   ConfigError,
   ConnectionFailed,
-  LobsterError,
+  HonkError,
   ProtocolError,
   tooLarge,
 } from "./errors.js";
@@ -18,7 +18,7 @@ import { waitFor } from "./wait.js";
 const IDLE_TIME = 5000;
 const MAX_HEAD = 32 << 10;
 const MAX_EARLY = 4;
-// The headers of the contract without those of LobsterDB, and those that a proxy for TLS adds.
+// The headers of the contract without those of HonkDB, and those that a proxy for TLS adds.
 const USUAL = new Set([
   "cache-control",
   "connection",
@@ -38,17 +38,17 @@ const USUAL = new Set([
   "x-content-type-options",
 ]);
 const KEEP_ALIVE = /^timeout=[0-9]{1,5}(?:, ?max=[0-9]{1,5})?$/i;
-const CHECK = "lobster-request-check";
+const CHECK = "honk-request-check";
 export const CHECK_FAILED = "request_check_failed";
 const CHECK_DETAIL =
   "the answer does not have the value of this request. " +
-  "The server must support Lobster-Request-Check";
+  "The server must support Honk-Request-Check";
 const SINGLE = [
   "content-length",
   "transfer-encoding",
   "content-type",
   "content-encoding",
-  "lobster-file-sha256",
+  "honk-file-sha256",
 ];
 
 /** Only the code of a system error stays, because its text can have an address. */
@@ -57,7 +57,7 @@ function codeOf(value) {
 }
 
 function failed(error) {
-  if (error instanceof LobsterError) return error;
+  if (error instanceof HonkError) return error;
   const code = codeOf(error?.code);
   // The parser of Node.js uses these codes.
   if (code?.startsWith("HPE_")) return wrong("this is not a valid answer of HTTP/1.1");
@@ -221,19 +221,19 @@ function checkHead(answer, response) {
   if (answer.isTooLong(Number(length))) throw answer.tooLarge();
 }
 
-/** Is the head one that LobsterDB sends? After any other answer, the connection closes. */
+/** Is the head one that HonkDB sends? After any other answer, the connection closes. */
 function isUsual({ headers }, { rawHeaders }) {
   const isKeptOpen =
     /^keep-alive$/i.test(headers.get("connection") ?? "keep-alive") &&
     KEEP_ALIVE.test(headers.get("keep-alive") ?? "timeout=5");
   return (
     isKeptOpen &&
-    headers.get("lobster-api-version") === "1" &&
+    headers.get("honk-api-version") === "1" &&
     headers.has("content-length") &&
     // No header came two times.
     headers.size * 2 === rawHeaders.length &&
     // A later server can have more headers of its own. They say nothing about the borders.
-    [...headers.keys()].every((name) => USUAL.has(name) || name.startsWith("lobster-"))
+    [...headers.keys()].every((name) => USUAL.has(name) || name.startsWith("honk-"))
   );
 }
 

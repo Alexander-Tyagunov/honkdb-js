@@ -28,8 +28,8 @@ test("SDK-13: a write is sent one time", async (t) => {
     closed: [null],
     cut: [answer({ committed: true }).subarray(0, -5), { extra: (socket) => socket.end() }],
     failed: [answer({ error: { code: "internal", message: "x" } }, 500)],
-    gateway: [answer({}, 502, [], { isLobster: false })],
-    "busy proxy": [answer({}, 503, ["Retry-After: 0"], { isLobster: false })],
+    gateway: [answer({}, 502, [], { isHonk: false })],
+    "busy proxy": [answer({}, 503, ["Retry-After: 0"], { isHonk: false })],
   };
   const writes = [
     (client) => client.write(WRITE),

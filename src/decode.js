@@ -2,14 +2,14 @@
 
 import { inspect } from "node:util";
 
-import { LobsterError, ProtocolError, ServerMessage, UnknownOutcomeError } from "./errors.js";
+import { HonkError, ProtocolError, ServerMessage, UnknownOutcomeError } from "./errors.js";
 import { plainValue, readJson, readSources } from "./json.js";
 
 const MAX_INT = (1n << 63n) - 1n;
 const INT = /^-?[0-9]{1,19}$/;
 const ID = /^(?:0|[1-9][0-9]{0,18})$/;
 const DECIMAL = /^-?[0-9]{1,40}(?:\.[0-9]{1,40})?$/;
-// The server cuts long values in its errors, so an error of LobsterDB is much shorter. The client
+// The server cuts long values in its errors, so an error of HonkDB is much shorter. The client
 // reads an error more than one time.
 const MAX_ERROR = 256 << 10;
 const STATES = ["before", "after", "record"];
@@ -99,7 +99,7 @@ function listOf(source, name, isValid, fallback) {
 
 /** A whole number is a `number` when it has all digits there, or else a `bigint`. */
 function toInt(value) {
-  // LobsterDB sends a text. A JSON number has perhaps lost digits already.
+  // HonkDB sends a text. A JSON number has perhaps lost digits already.
   if (isText(value) && INT.test(value)) {
     // A number keeps all digits of such a short text. The 0 makes 0 from -0.
     if (value.length < 16) return Number(value) + 0;
@@ -399,7 +399,7 @@ export function decodeWrite(answer, sent = []) {
   field(body, "committed", (value) => value === true);
   const types = typesOf(body);
   // Only a repeated answer has a 0, for a record whose id the server does not give any more.
-  const isReplayed = answer.headers.get("lobster-replayed") === "yes";
+  const isReplayed = answer.headers.get("honk-replayed") === "yes";
   const readId = (id) => (isReplayed && id === "0" ? null : toId(id));
   const written = {
     insertedIds: listOf(body, "inserted_ids", () => true).map(readId),
@@ -480,7 +480,7 @@ export function decodeLoad(answer, sent, labels) {
   const body = readObject(answer);
   field(body, "committed", (value) => value === true);
   if (Object.hasOwn(body, "dry_run")) throw invalid("the answer has no valid 'dry_run'");
-  const isReplayed = answer.headers.get("lobster-replayed") === "yes";
+  const isReplayed = answer.headers.get("honk-replayed") === "yes";
   const loaded = {
     change: maybe(body, "change", isCount),
     ...loadCountsOf(body, sent),
@@ -703,7 +703,7 @@ export function decodeUpload(answer) {
 
 /** Compares the hash of the server with the received bytes. An older server sends none. */
 function checkedHash(answer) {
-  const wanted = answer.headers.get("lobster-file-sha256") ?? null;
+  const wanted = answer.headers.get("honk-file-sha256") ?? null;
   if (wanted === null) return null;
   if (!HASH.test(wanted)) throw invalid("the answer has no valid hash of the file");
   if (answer.hasHash(wanted)) return wanted;
@@ -714,7 +714,7 @@ function checkedHash(answer) {
 export function decodeDownload(answer) {
   const header = answer.headers.get("content-disposition") ?? "";
   const coded = /^attachment; filename\*=UTF-8''((?:[A-Za-z0-9._-]|%[0-9A-F]{2})+)$/.exec(header);
-  if (!coded) throw invalid("the answer is not a file of LobsterDB");
+  if (!coded) throw invalid("the answer is not a file of HonkDB");
   const sha256 = checkedHash(answer);
   const raw = coded[1].replace(/%(..)/g, (_, code) =>
     String.fromCharCode(Number.parseInt(code, 16)),
@@ -774,12 +774,12 @@ export function readServerError(answer) {
   try {
     return errorOf(readObject(answer));
   } catch (error) {
-    if (!(error instanceof LobsterError) || error.code === "repeated_name") throw error;
+    if (!(error instanceof HonkError) || error.code === "repeated_name") throw error;
     return { code: null, message: null };
   }
 }
 
 export function requestIdOf(answer) {
-  const value = answer.headers.get("lobster-request-id") ?? "";
+  const value = answer.headers.get("honk-request-id") ?? "";
   return /^[0-9a-f]{32}$/.test(value) ? value : null;
 }

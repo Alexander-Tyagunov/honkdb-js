@@ -19,7 +19,7 @@ const WHOLE = { op: "rename_collection", collection: "things", to: "parts" };
 const LINE = { collection: "a", field: "b", to: "c", rules_changed: 1, links_changed: 2 };
 const SAVED = { committed: true, inserted_ids: [] };
 const TRIED = { committed: false, dry_run: true, records: [], more: 0 };
-const REPLAYED = "Lobster-Replayed: yes";
+const REPLAYED = "Honk-Replayed: yes";
 const GONE = "saved_answer_unavailable";
 
 const refusal = (status, code) => answer({ error: { code, message: MARKER } }, status);
@@ -108,7 +108,7 @@ test("the client never adds reuse_names", async (t) => {
     const server = await falseServer(t, refusal(status, code));
     const client = clientFor(t, server);
     for (const name of ["dryRun", "write", "write"]) {
-      const error = await fails(sdk.LobsterError, () => client[name]([RENAME]), code);
+      const error = await fails(sdk.HonkError, () => client[name]([RENAME]), code);
       assert.doesNotMatch(error.message, /reuse/);
     }
     assert.equal(server.requests.length, 3);
@@ -180,7 +180,7 @@ test("the write is saved, but its answer is not there", async (t) => {
 
 test("the code counts only with a key and its status", async (t) => {
   const good = refusal(409, GONE);
-  const proxy = Buffer.from(good.toString("latin1").replace(/Lobster-Api-Version/i, "X-Other"));
+  const proxy = Buffer.from(good.toString("latin1").replace(/Honk-Api-Version/i, "X-Other"));
   assert.notDeepEqual(proxy, good);
   const odd = [400, 403, 410, 500, 503].map((status) => refusal(status, GONE));
   const cases = [[false, good], [true, proxy], ...odd.map((one) => [true, one])];

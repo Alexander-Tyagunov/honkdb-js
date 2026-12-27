@@ -210,7 +210,7 @@ function forward(port, request) {
       if (!length || data.length < end + 4 + Number(length[1])) return;
       socket.destroy();
       // The false server in between adds the header again.
-      const plain = data.replace(/\r\nlobster-request-check: [0-9a-f]{32}/i, "");
+      const plain = data.replace(/\r\nhonk-request-check: [0-9a-f]{32}/i, "");
       resolve(Buffer.from(plain, "latin1"));
     });
   });
@@ -363,12 +363,12 @@ test("five runs and their waits", async (t) => {
 test("a lost answer to the write ends it", async (t) => {
   // The next answer would be record_changed. It would prove nothing.
   const wrongCheck = Buffer.from(
-    CHANGED.toString().replace("\r\n", `\r\nLobster-Request-Check: ${REQUEST_ID}\r\n`),
+    CHANGED.toString().replace("\r\n", `\r\nHonk-Request-Check: ${REQUEST_ID}\r\n`),
   );
   const answers = {
     closed: null,
     half: CHANGED.subarray(0, -5),
-    proxy: answer(REFUSED, 409, [], { isLobster: false }),
+    proxy: answer(REFUSED, 409, [], { isHonk: false }),
     "wrong check": wrongCheck,
   };
   for (const [name, lost] of Object.entries(answers)) {

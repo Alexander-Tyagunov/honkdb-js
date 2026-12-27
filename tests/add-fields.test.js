@@ -351,7 +351,7 @@ test("a field can come between two answers", async (t) => {
 
 test("a new header of the server keeps the connection open", async (t) => {
   for (const [header, connections] of [
-    ["Lobster-New: 1", 1],
+    ["Honk-New: 1", 1],
     ["X-New: 1", 2],
   ]) {
     const server = await falseServer(t, answer(result([["1"]], ["int"]), 200, [header]));

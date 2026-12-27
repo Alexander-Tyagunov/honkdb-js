@@ -1,4 +1,4 @@
-import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, UnknownOutcomeError } from "honkdb";
 
 const change = {
   op: "add_fields",
@@ -14,7 +14,7 @@ function problemOf(addedFields) {
   return roles.flat().some(Boolean) ? "Roles of the database could use the field" : null;
 }
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { addedFields } = await db.dryRun([change]);
   const problem = problemOf(addedFields);
@@ -29,7 +29,7 @@ try {
     console.log("saved");
   }
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isOpen = error instanceof UnknownOutcomeError;
   const open = "Saved or not: look before you send it again";
   console.error(isOpen ? open : `Not saved: ${error.message}`);

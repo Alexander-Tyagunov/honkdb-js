@@ -70,7 +70,7 @@ export type ParamInput = ParamValue | Param;
 
 /**
  * The meaning of a text as numbers, for a note and for `recall`. The numbers come from a model of
- * your program. LobsterDB compares only vectors with the same `model` and as many numbers. Keep a
+ * your program. HonkDB compares only vectors with the same `model` and as many numbers. Keep a
  * vector as private as its text. `console.log` and `JSON.stringify` do not show the numbers.
  */
 export class Vector {
@@ -862,7 +862,7 @@ export interface DryRunResult {
   readonly rolesChanged: readonly string[] | null;
   /** A text for a person: what keeps the old name after a rename, such as other programs. */
   readonly outside: string | null;
-  /** A text for a person: older versions of LobsterDB cannot open the database after this. */
+  /** A text for a person: older versions of HonkDB cannot open the database after this. */
   readonly olderVersions: string | null;
   /** A text for a person: the risk of `reuse_names`. */
   readonly reuseRisk: string | null;
@@ -945,7 +945,7 @@ export interface ServerInfo {
 }
 
 /**
- * A client for one LobsterDB server. It runs in Node.js and not in a browser, because each visitor
+ * A client for one HonkDB server. It runs in Node.js and not in a browser, because each visitor
  * of a page could read the token.
  *
  * `http` works only for this computer. The client connects to `localhost` as 127.0.0.1, never ::1.
@@ -956,7 +956,7 @@ export class Client {
   #private;
   constructor(url: string, token: string, options?: ClientOptions);
   /**
-   * Runs a LobsterQuery. Put each value into `params` and never into `text`: a value there can
+   * Runs a HonkQuery. Put each value into `params` and never into `text`: a value there can
    * never change the meaning of the query.
    */
   query<Row extends object = Record<string, Value>>(
@@ -1101,7 +1101,7 @@ export class ServerMessage {
 /**
  * The base of all errors of this package. Its text has only the operation, the code and the status.
  */
-export class LobsterError extends Error {
+export class HonkError extends Error {
   #private;
   protected constructor();
   /** The code of the server, or one of this package when `status` is `null`. */
@@ -1116,30 +1116,30 @@ export class LobsterError extends Error {
 }
 
 /** The settings of the client or an argument are not valid. Nothing was changed. */
-export class ConfigError extends LobsterError {
+export class ConfigError extends HonkError {
   readonly name: "ConfigError";
 }
 /** There is no connection to the server, or it broke during a read. */
-export class ConnectionFailed extends LobsterError {
+export class ConnectionFailed extends HonkError {
   readonly name: "ConnectionFailed";
 }
 /** The time for the operation is over. */
-export class RequestTimeout extends LobsterError {
+export class RequestTimeout extends HonkError {
   readonly name: "RequestTimeout";
 }
 /**
  * The `signal` stopped the operation, and `name` is `AbortError`. With the code `unknown_outcome`,
  * a write was already sent, and nobody knows if it is saved.
  */
-export class RequestAborted extends LobsterError {
+export class RequestAborted extends HonkError {
   readonly name: "AbortError";
 }
 /** The token is not valid, or its role is not sufficient. */
-export class AuthError extends LobsterError {
+export class AuthError extends HonkError {
   readonly name: "AuthError";
 }
 /** The server refused the request. Nothing was saved. */
-export class RequestError extends LobsterError {
+export class RequestError extends HonkError {
   readonly name: "RequestError" | "RolesCanUseError" | "NoteExistsError";
 }
 /**
@@ -1160,33 +1160,33 @@ export class NoteExistsError extends RequestError {
  * Another program changed the record after the read, so the server saved nothing. Read the record
  * again before you decide what to write.
  */
-export class RecordChangedError extends LobsterError {
+export class RecordChangedError extends HonkError {
   readonly name: "RecordChangedError";
 }
 /** The server is busy, or the token sent too many requests. Nothing was saved. */
-export class BusyError extends LobsterError {
+export class BusyError extends HonkError {
   readonly name: "BusyError";
 }
 /**
  * The write is saved, but the server cannot show its answer. Do not send it again. It comes only
  * with `writeKeys`, and it is no {@link RequestError} and no {@link UnknownOutcomeError}.
  */
-export class SavedAnswerUnavailableError extends LobsterError {
+export class SavedAnswerUnavailableError extends HonkError {
   readonly name: "SavedAnswerUnavailableError";
 }
 /** The server could not complete the request. */
-export class ServerError extends LobsterError {
+export class ServerError extends HonkError {
   readonly name: "ServerError";
 }
 /**
- * The answer is not one of a LobsterDB server, or not one to this request. With the code
+ * The answer is not one of a HonkDB server, or not one to this request. With the code
  * `answer_too_large`, it is over a limit of the client, and `detail` names the limit.
  */
-export class ProtocolError extends LobsterError {
+export class ProtocolError extends HonkError {
   readonly name: "ProtocolError";
 }
 /** A write was sent, and nobody knows if the server saved it. */
-export class UnknownOutcomeError extends LobsterError {
+export class UnknownOutcomeError extends HonkError {
   readonly name: "UnknownOutcomeError";
   /**
    * The code of the problem, such as `connection_failed` or `answer_too_large`. It can also be a

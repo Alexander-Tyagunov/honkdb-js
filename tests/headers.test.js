@@ -16,7 +16,7 @@ const headOf = (request) =>
   request
     .split("\r\n\r\n", 1)[0]
     .split("\r\n")
-    .filter((line) => !line.startsWith("Lobster-Request-Check: "));
+    .filter((line) => !line.startsWith("Honk-Request-Check: "));
 
 /** Gives the good value for the first reads, and the bad one after them. */
 function changing(values, name, reads) {

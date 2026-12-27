@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 
-import { Client, UnknownOutcomeError } from "lobsterdb";
+import { Client, UnknownOutcomeError } from "honkdb";
 
 const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
 const reason = `a new lamp, ${randomUUID()}`;
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 
 async function isInHistory() {
   let count = 0;

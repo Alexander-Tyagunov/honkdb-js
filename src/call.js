@@ -8,7 +8,7 @@ import {
   AuthError,
   BusyError,
   ConnectionFailed,
-  LobsterError,
+  HonkError,
   NoteExistsError,
   ProtocolError,
   RecordChangedError,
@@ -33,7 +33,8 @@ export const NOT_SAVED = new Set(
     "id_exists not_unique broken_link backup_running no_backup_dir cursor_expired key_reused " +
     "record_changed roles_can_use note_exists request_too_large wrong_host required " +
     "check_failed query_too_large query_timeout result_too_large write_too_large " +
-    "rate_limited busy disk_full same_name owner_only name_retired too_many_renames"
+    "rate_limited busy disk_full same_name owner_only name_retired too_many_renames " +
+    "no_views"
   ).split(" "),
 );
 // An earlier try with the same key saved the write. Without a key, it says nothing clear.
@@ -84,10 +85,10 @@ function refusal({ operation }, answer) {
 }
 
 /** A code of another version of the API could have another meaning. */
-export const isOfThisApi = ({ headers }) => headers.get("lobster-api-version") === "1";
+export const isOfThisApi = ({ headers }) => headers.get("honk-api-version") === "1";
 
 /**
- * Is it an error of LobsterDB that says that nothing was saved? A proxy between the client and the
+ * Is it an error of HonkDB that says that nothing was saved? A proxy between the client and the
  * server can send the same status after the server saved the data, so the status is not sufficient.
  * A code that this client does not know can mean anything.
  */
@@ -103,7 +104,7 @@ function saysNotSaved(answer) {
 function inOperation(source, operation) {
   // Any other error comes from an answer that this package did not expect. After a write, the
   // caller must also then get an error that says that the data is perhaps saved.
-  const isKnown = source instanceof LobsterError;
+  const isKnown = source instanceof HonkError;
   const unread = "the answer is not readable";
   const error = isKnown ? source : new ProtocolError(null, { detail: unread });
   if (error.operation) return error;
@@ -215,13 +216,13 @@ export class Call {
   }
 
   /**
-   * Reads the value of the answer. Returns `true` if the answer is from LobsterDB and its
+   * Reads the value of the answer. Returns `true` if the answer is from HonkDB and its
    * connection can have another request.
    */
   accept(answer) {
     if (answer.status !== 200) return readServerError(answer).code !== null && this.#reuse;
     // The server repeats only the answer to a write with a key.
-    if (!this.hasKey) answer.headers.delete("lobster-replayed");
+    if (!this.hasKey) answer.headers.delete("honk-replayed");
     this.#value = this.request.decode(answer);
     return this.#reuse;
   }

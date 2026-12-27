@@ -98,7 +98,7 @@ test("a deep value comes back in each answer", async (t) => {
   assert.equal(await count(client, "n = 2"), 1);
 });
 
-const INFO = answer({ name: "lobsterdb", idempotency: { seconds: 3600 } });
+const INFO = answer({ name: "honkdb", idempotency: { seconds: 3600 } });
 const RECORD = answer(result([["1", "1"]], ["int", "int"], ["id", "n"]));
 const HEAD = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n";
 const many = (value, size) => answer({ x: Array(size).fill(value) });

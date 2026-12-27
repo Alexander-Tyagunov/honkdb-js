@@ -1,6 +1,6 @@
-import { Client, ConfigError } from "lobsterdb";
+import { Client, ConfigError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const record = { title: "Bill of March" };
   const saved = await db.write([{ op: "insert", collection: "documents", record }]);

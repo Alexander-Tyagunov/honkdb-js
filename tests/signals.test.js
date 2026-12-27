@@ -11,7 +11,7 @@ import { answer, clientFor, falseServer, fails, pause, result, WRITE } from "./s
 
 const SAVED = answer({ committed: true, inserted_ids: ["7"], change: 2 });
 const RECORD = answer(result([["1", "1"]], ["int", "int"], ["id", "n"]));
-const INFO = answer({ name: "lobsterdb", idempotency: { seconds: 3600 } });
+const INFO = answer({ name: "honkdb", idempotency: { seconds: 3600 } });
 const CHANGED = answer({ error: { code: "record_changed", message: "x" } }, 409);
 const LIMIT = 5000;
 

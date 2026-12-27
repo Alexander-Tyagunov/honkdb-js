@@ -1,7 +1,7 @@
 // The compiler checks this file, and nothing runs it. Each line after `@ts-expect-error` must fail.
 
-import * as sdk from "lobsterdb";
-import { Client, Param, type Change, type Value } from "lobsterdb";
+import * as sdk from "honkdb";
+import { Client, Param, type Change, type Value } from "honkdb";
 
 type Is<T, A> = T extends A ? 1 : 2;
 type Same<A, B> = (<T>() => Is<T, A>) extends <T>() => Is<T, B> ? true : false;
@@ -138,7 +138,7 @@ type Flag = Awaited<ReturnType<typeof client.health>> | Awaited<ReturnType<typeo
 
 export function errors(error: unknown): string | null {
   if (error instanceof sdk.UnknownOutcomeError) return error.reason;
-  if (error instanceof sdk.LobsterError) {
+  if (error instanceof sdk.HonkError) {
     same<typeof error.status, number | null>(true);
     const said = error.serverMessage();
     same<typeof said, sdk.ServerMessage | null>(true);
@@ -146,7 +146,7 @@ export function errors(error: unknown): string | null {
     same<typeof place, [start: number, end: number] | null>(true);
     return `${error.code} ${error.operation} ${error.detail} ${error.requestId} ${said?.hint}`;
   }
-  const kinds: (typeof sdk.LobsterError)[] = [
+  const kinds: (typeof sdk.HonkError)[] = [
     sdk.AuthError,
     sdk.BusyError,
     sdk.ConfigError,
@@ -164,7 +164,7 @@ export function errors(error: unknown): string | null {
 }
 
 /** Each kind stays a kind of its own, so that one `instanceof` does not hide the next one. */
-export function kindOf(error: sdk.LobsterError): string {
+export function kindOf(error: sdk.HonkError): string {
   if (error instanceof sdk.AuthError) return "auth";
   if (error instanceof sdk.RolesCanUseError) return "ask a person";
   if (error instanceof sdk.NoteExistsError) return "recall";
@@ -192,7 +192,7 @@ export async function bad(): Promise<void> {
   await client.query(5);
   // @ts-expect-error A value must not be undefined.
   await client.query("products", { a: undefined });
-  // @ts-expect-error An object has no type of LobsterDB.
+  // @ts-expect-error An object has no type of HonkDB.
   await client.query("products", { a: {} });
   // @ts-expect-error A list has no lists in it.
   await client.query("products", { a: [[1]] });
@@ -321,7 +321,7 @@ export async function bad(): Promise<void> {
   // @ts-expect-error Only the package makes its results.
   new sdk.Result();
   // @ts-expect-error Only the package makes its errors.
-  new sdk.LobsterError("x");
+  new sdk.HonkError("x");
   // @ts-expect-error The client does not show its token.
   client.token;
 }

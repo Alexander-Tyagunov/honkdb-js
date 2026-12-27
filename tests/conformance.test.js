@@ -1,6 +1,6 @@
-// The cases of LobsterDB in `conformance`, sent with the client.
+// The cases of HonkDB in `conformance`, sent with the client.
 //
-// The README of `tests/conformance` in LobsterDB has the form of a case. The client cannot send
+// The README of `tests/conformance` in HonkDB has the form of a case. The client cannot send
 // each case: it has no way to write a wrong header, for example. Such a case is left out for a
 // reason of `Left`, and the test shows how many. From the answer, a test sees only what the client
 // gives to its caller, so it writes the body again from that.
@@ -51,7 +51,7 @@ function only(body, ...names) {
 function tokenOf(source, tokens) {
   const headers = source.headers ?? [];
   const at = headers.findIndex(
-    ([name, value]) => name === "Authorization" && value.startsWith("Bearer lob_"),
+    ([name, value]) => name === "Authorization" && value.startsWith("Bearer hnk_"),
   );
   if (at >= 0) return headers.splice(at, 1)[0][1].slice("Bearer ".length);
   if (source.token === undefined) throw new Left("no token");
@@ -179,19 +179,19 @@ function optionsOf({ max_rows: maxRows, zone }) {
 function fileAction(source, method, headers) {
   const query = queryOf(source);
   const compared = query.get("expected");
-  const hash = headers["Lobster-File-Expected"];
+  const hash = headers["Honk-File-Expected"];
   const more = {};
   if (method === "PUT" && compared === "null") more.expected = sdk.NO_FILE;
   else if (compared === "sha256" && hash !== undefined) {
     more.expected = hash;
-    delete headers["Lobster-File-Expected"];
+    delete headers["Honk-File-Expected"];
   }
   const wanted = "expected" in more ? "collection,id,field,expected" : "collection,id,field";
   if ([...query.keys()].join() !== wanted) {
     throw new Left("an address that the client never writes");
   }
   const place = [query.get("collection"), numberOf(query.get("id")), query.get("field")];
-  const { "Lobster-File-Name": coded, "Content-Type": mediaType, ...others } = headers;
+  const { "Honk-File-Name": coded, "Content-Type": mediaType, ...others } = headers;
   if (Object.keys(others).length) throw new Left("a header that the client never sends");
   if (method === "GET") {
     return async (client) => {
@@ -472,7 +472,7 @@ function problems(wanted, status, body) {
   for (const path of wanted.lacks ?? []) check(!hasPath(body, path), `it has ${path}`);
   const name = wanted.headers?.["content-disposition"]?.split("''")[1];
   check(!name || body.$name === decodeURIComponent(name), "the name of the file");
-  const hash = wanted.headers?.["lobster-file-sha256"];
+  const hash = wanted.headers?.["honk-file-sha256"];
   check(!hash || body.$sha256 === hash, "the hash of the file");
   return found;
 }
@@ -528,7 +528,7 @@ function prepare(source, clientOf) {
   if (OTHER_PATHS.includes(pathOf(source))) throw new Left("no operation for the address");
   // The client sends a value of its own, and compares it.
   source.headers = (source.headers ?? []).filter(
-    ([name, value]) => name !== "Lobster-Request-Check" || !/^[0-9a-f]{32}$/.test(value),
+    ([name, value]) => name !== "Honk-Request-Check" || !/^[0-9a-f]{32}$/.test(value),
   );
   if (source.name.startsWith("floats: ") && source.parts) {
     // Later cases need this change. The client writes the same number with fewer digits.
@@ -555,7 +555,7 @@ async function send(client, { name, path, answer }, action) {
       assert.ok(refusals.includes(answer.status), name);
       return { status: answer.status, body: null };
     }
-    if (!(error instanceof sdk.LobsterError)) throw error;
+    if (!(error instanceof sdk.HonkError)) throw error;
     assert.notEqual(error.status, null, `${name}: ${error}`);
     assert.equal(error.constructor, kindOf(error), name);
     return { status: error.status, body: ofError(error) };

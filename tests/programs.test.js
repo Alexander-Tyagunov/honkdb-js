@@ -20,7 +20,7 @@ test("a program gets no variables of the caller", async (t) => {
 });
 
 test("only the programs of the list", () => {
-  assert.deepEqual(Object.keys(PROGRAMS), ["lobster", "openssl", "node"]);
+  assert.deepEqual(Object.keys(PROGRAMS), ["honk", "openssl", "node"]);
   assert.ok(Object.values(PROGRAMS).every(isAbsolute));
   for (const name of ["curl", "toString", "__proto__"]) assert.throws(() => start(name, []));
 });

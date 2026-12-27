@@ -41,7 +41,7 @@ const chunk = (part) =>
 function start(text, { size, type = KIND } = {}) {
   const body = Buffer.from(text);
   const names = ["HTTP/1.1 200 OK", `Content-Type: ${type}`, "Transfer-Encoding: chunked"];
-  names.push("Lobster-Api-Version: 1", `Lobster-Request-Id: ${REQUEST_ID}`, "", "");
+  names.push("Honk-Api-Version: 1", `Honk-Request-Id: ${REQUEST_ID}`, "", "");
   const parts = [Buffer.from(names.join("\r\n"))];
   const step = size ?? Math.max(body.length, 1);
   for (let at = 0; at < body.length; at += step) parts.push(chunk(body.subarray(at, at + step)));
@@ -62,8 +62,8 @@ async function read(t, data, { extra, ...options } = {}) {
   try {
     await run();
   } catch (caught) {
-    if (!(caught instanceof sdk.LobsterError)) throw caught;
-    error = await fails(sdk.LobsterError, () => Promise.reject(caught));
+    if (!(caught instanceof sdk.HonkError)) throw caught;
+    error = await fails(sdk.HonkError, () => Promise.reject(caught));
   }
   await client.close();
   server.close();
@@ -107,7 +107,7 @@ test("no cut gives a normal end or a part of a row", async (t) => {
   const extra = (socket) => socket.end();
   for (let at = data.indexOf("\r\n\r\n") + 4; at < data.length; at += 1) {
     const { rows, error } = await read(t, data.subarray(0, at), { extra });
-    assert.ok(error instanceof sdk.LobsterError, String(at));
+    assert.ok(error instanceof sdk.HonkError, String(at));
     isStart(rows);
   }
 });
@@ -120,7 +120,7 @@ test("a connection that breaks between two rows", async (t) => {
   const server = await falseServer(t, start(lines(HEAD, ROWS[0])), { extra });
   const rows = (await clientFor(t, server).export("orders"))[Symbol.asyncIterator]();
   assert.deepEqual((await rows.next()).value, VALUES[0]);
-  const error = await fails(sdk.LobsterError, () => rows.next());
+  const error = await fails(sdk.HonkError, () => rows.next());
   assert.equal(error.operation, "export");
   // The loop never had a normal end, and nothing was sent again.
   assert.equal(server.requests.length, 1);

@@ -110,7 +110,7 @@ test("the answer to remember", async (t) => {
 test("a false repeated answer to remember", async (t) => {
   for (const members of [{}, { notes: [] }, { notes: null }]) {
     for (const writeKeys of [false, true]) {
-      const data = answer({ ...SAVED, ...members }, 200, ["Lobster-Replayed: yes"]);
+      const data = answer({ ...SAVED, ...members }, 200, ["Honk-Replayed: yes"]);
       const server = await falseServer(t, data);
       const client = clientFor(t, server, { writeKeys });
       await fails(sdk.UnknownOutcomeError, () => client.remember("a", "x"));
@@ -184,7 +184,7 @@ test("forget and a mixed write follow the rules of a write", async (t) => {
     const server = await falseServer(t, (request) => {
       if (!isWrite(request)) return INFO;
       writes += 1;
-      return writes === 1 ? null : answer(SAVED, 200, ["Lobster-Replayed: yes"]);
+      return writes === 1 ? null : answer(SAVED, 200, ["Honk-Replayed: yes"]);
     });
     const found = await call(clientFor(t, server, { writeKeys: true }));
     const sent = server.requests.filter(isWrite);
@@ -373,7 +373,7 @@ test("no part of a note is in an error", async (t) => {
       () => client.remember(secret, secret, { vector: secret }),
       () => client.write([{ ...change, vector: { model: secret, values: [secret] } }]),
     ]) {
-      const error = await fails(sdk.LobsterError, call);
+      const error = await fails(sdk.HonkError, call);
       assert.ok(!shown(error).includes(secret));
     }
   }

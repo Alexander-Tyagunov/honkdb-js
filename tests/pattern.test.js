@@ -124,7 +124,7 @@ test("no value of a pattern is in a log", async (t) => {
   for (reply of [refusal, answer({ ...body, values: [secret] }), null]) {
     for (const more of [{}, { collection: secret }, { collection: secret, field: secret }]) {
       const call = () => client.tryPattern(secret, { values: [secret], ...more });
-      assert.ok(!shown(await fails(sdk.LobsterError, call)).includes(secret));
+      assert.ok(!shown(await fails(sdk.HonkError, call)).includes(secret));
     }
   }
 });

@@ -148,7 +148,7 @@ test("a lost answer to a load", async (t) => {
 });
 
 test("a lost answer to a load with a key", async (t) => {
-  const headers = ["Lobster-Replayed: yes"];
+  const headers = ["Honk-Replayed: yes"];
   const again = answer({ ...SAVED, refs_complete: false }, 200, headers);
   const answers = [answer(INFO), null, answer(INFO), again];
   const { client, server } = await serve(t, answers, { writeKeys: true });

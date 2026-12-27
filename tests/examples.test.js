@@ -66,7 +66,7 @@ function answerIn(document, name) {
 function projectFor(t) {
   const folder = folderFor(t);
   mkdirSync(join(folder, "node_modules"));
-  symlinkSync(PACKAGE, join(folder, "node_modules/lobsterdb"), "dir");
+  symlinkSync(PACKAGE, join(folder, "node_modules/honkdb"), "dir");
   writeFileSync(join(folder, "package.json"), '{"type": "module"}');
   return folder;
 }
@@ -90,7 +90,7 @@ function forward(port, text) {
       const start = [`HTTP/1.1 ${answer.statusCode} X`];
       for (let at = 0; at < answer.rawHeaders.length; at += 2) {
         // The false server in between adds this header again.
-        if (/^lobster-request-check$/i.test(answer.rawHeaders[at])) continue;
+        if (/^honk-request-check$/i.test(answer.rawHeaders[at])) continue;
         start.push(`${answer.rawHeaders[at]}: ${answer.rawHeaders[at + 1]}`);
       }
       const content = Buffer.concat(await answer.toArray());
@@ -114,8 +114,8 @@ test("the documents have the code of the files", () => {
 test("SDK-17: an example reads its token from outside", () => {
   for (const name of Object.keys(ROLES)) {
     const text = textOf(name);
-    assert.match(text, /process\.env\.LOBSTER_TOKEN(?:_FILE)?\b/, name);
-    assert.doesNotMatch(text, /lob_|localhost/, name);
+    assert.match(text, /process\.env\.HONK_TOKEN(?:_FILE)?\b/, name);
+    assert.doesNotMatch(text, /hnk_|localhost/, name);
     assert.match(text, /"http:\/\/127\.0\.0\.1:7600"|"https:\/\//, name);
   }
 });
@@ -128,7 +128,7 @@ test("the answers are those of the guide", async (t) => {
     write: await server.addToken("writer", "write"),
   };
   const start = (name, role = ROLES[name], more = []) =>
-    runExample(folder, name, server.url, { LOBSTER_TOKEN: tokens[role] }, more);
+    runExample(folder, name, server.url, { HONK_TOKEN: tokens[role] }, more);
   const reads = Object.keys(ROLES).filter(
     (name) => ROLES[name] === "read" && name !== "connection.js",
   );
@@ -188,7 +188,7 @@ test("new fields need a person", async (t) => {
       const isDry = request.includes('"dry_run":true');
       return answer({ ...(isDry ? tried : { committed: true, inserted_ids: [] }), ...members });
     });
-    const example = runExample(folder, "add-fields.js", server.url, { LOBSTER_TOKEN: MARKER });
+    const example = runExample(folder, "add-fields.js", server.url, { HONK_TOKEN: MARKER });
     const { output, stderr, code } = await example;
     if (problem) assert.match(stderr, new RegExp(`${problem}.*: ask a person`));
     else assert.match(output, /saved$/);
@@ -200,7 +200,7 @@ test("the memory for agents", async (t) => {
   const server = await realServer(t, { content: "demo" });
   const token = await server.addToken("agent", "write");
   const folder = projectFor(t);
-  const run = (name, url = server.url) => runExample(folder, name, url, { LOBSTER_TOKEN: token });
+  const run = (name, url = server.url) => runExample(folder, name, url, { HONK_TOKEN: token });
   assert.match((await run("memory.js")).stderr, /not_allowed/);
   const client = new Client(server.url, server.token);
   t.after(() => client.close());
@@ -223,7 +223,7 @@ test("the memory for agents", async (t) => {
 test("a write without an answer", async (t) => {
   const server = await realServer(t, { content: "demo" });
   const folder = projectFor(t);
-  const variables = { LOBSTER_TOKEN: await server.addToken("writer", "write") };
+  const variables = { HONK_TOKEN: await server.addToken("writer", "write") };
   const saved = answerIn(GUIDE, "write-unknown.js");
   assert.equal(saved, "no clear answer: connection_failed\nit is saved");
   for (const arrives of [true, false]) {
@@ -246,8 +246,8 @@ test("a connection with a private authority", async (t) => {
   const folder = projectFor(t);
   await makeCertificates(folder);
   const server = await realServer(t, { content: "demo", tls: join(folder, "good") });
-  const variables = { LOBSTER_TOKEN_FILE: join(folder, "secret") };
-  writeFileSync(variables.LOBSTER_TOKEN_FILE, `${await server.addToken("reader", "read")}\n`);
+  const variables = { HONK_TOKEN_FILE: join(folder, "secret") };
+  writeFileSync(variables.HONK_TOKEN_FILE, `${await server.addToken("reader", "read")}\n`);
   for (const authority of ["ca.pem", "other-ca.pem"]) {
     copyFileSync(join(folder, authority), join(folder, "company-ca.pem"));
     const { output, stderr } = await runExample(folder, "connection.js", server.url, variables);
@@ -259,7 +259,7 @@ test("a connection with a private authority", async (t) => {
 test("a write with a key", async (t) => {
   const server = await realServer(t, { content: "demo" });
   const folder = projectFor(t);
-  const variables = { LOBSTER_TOKEN: await server.addToken("writer", "write") };
+  const variables = { HONK_TOKEN: await server.addToken("writer", "write") };
   const usual = await runExample(folder, "write-keys.js", server.url, variables);
   assert.equal(usual.output, answerIn(GUIDE, "write-keys.js"), usual.stderr);
   let writes = 0;
