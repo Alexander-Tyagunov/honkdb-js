@@ -115,7 +115,7 @@ test("dry run, history and pages", async (t) => {
 
 test("errors have no data in their text", async (t) => {
   const { server, client } = await start(t);
-  const wrong = clientFor(t, server, {}, `lob_${"0".repeat(64)}`);
+  const wrong = clientFor(t, server, {}, `hnk_${"0".repeat(64)}`);
   assert.equal((await fails(sdk.AuthError, () => wrong.query("things"))).status, 401);
   assert.ok((await wrong.health()) && (await wrong.ready()));
   const error = await fails(sdk.RequestError, () => client.write([insert({ n: "PRIVATE" })]));

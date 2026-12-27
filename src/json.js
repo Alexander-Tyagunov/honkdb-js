@@ -3,7 +3,7 @@
 import { ConfigError, ProtocolError, tooLarge } from "./errors.js";
 import { Ref } from "./ref.js";
 
-// The most that LobsterDB sends: a JSON value can have 127 levels, and 4 more are around it.
+// The most that HonkDB sends: a JSON value can have 127 levels, and 4 more are around it.
 export const MAX_DEPTH = 131;
 const MAX_REQUEST = 4 << 20;
 // The depth of a change in a request: the body is 0, and the list of the changes is 1.

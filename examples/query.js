@@ -1,6 +1,6 @@
-import { Client, LobsterError, Param } from "lobsterdb";
+import { Client, HonkError, Param } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const result = await db.query(
     "products | where price > $least | sort -price | take 3 | select name, price",
@@ -8,7 +8,7 @@ try {
   );
   for (const [name, price] of result.rows) console.log(name, price);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`No answer: ${error.message}`);
   process.exitCode = 1;
 } finally {

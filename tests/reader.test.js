@@ -1,7 +1,7 @@
 // Changed and cut answers. The client must read them like the strict reader in this file, or refuse
 // them, and one answer must never have bytes of another.
 //
-// LOBSTER_SEED and LOBSTER_ROUNDS change the run. A failure shows its seed.
+// HONK_SEED and HONK_ROUNDS change the run. A failure shows its seed.
 
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
@@ -12,11 +12,11 @@ import { ConnectionFailed, ProtocolError } from "../src/index.js";
 import { outputOf, PACKAGE } from "./programs.js";
 import { chanceOf, pause } from "./support.js";
 
-const SEED = Number(process.env.LOBSTER_SEED ?? 1);
-const ROUNDS = Number(process.env.LOBSTER_ROUNDS ?? 8000);
+const SEED = Number(process.env.HONK_SEED ?? 1);
+const ROUNDS = Number(process.env.HONK_ROUNDS ?? 8000);
 const CHECK = "0123456789abcdef".repeat(2);
-const LINE = `Lobster-Request-Check: ${CHECK}\r\n`;
-const FIRST = `HTTP/1.1 200 OK\r\n${LINE}Lobster-Api-Version: 1\r\n`;
+const LINE = `Honk-Request-Check: ${CHECK}\r\n`;
+const FIRST = `HTTP/1.1 200 OK\r\n${LINE}Honk-Api-Version: 1\r\n`;
 const ACTIONS = { sending: () => {}, accept: () => true };
 const LENGTH = "Content-Length: 5\r\n";
 const CHUNKED = "Transfer-Encoding: chunked\r\n";
@@ -148,9 +148,9 @@ async function cutServer(t) {
     assert.equal(next, `200${id}`, `after ${got} from ${JSON.stringify([text, cut])}`);
     // After an answer that it refused, the client never uses the connection again.
     assert.ok(got !== null || !isReused.get(id), JSON.stringify([text, cut]));
-    // It uses the connection again only after an answer that has all marks of LobsterDB.
+    // It uses the connection again only after an answer that has all marks of HonkDB.
     const isUsual =
-      /^[\r\n]*HTTP\/1\.1 [2-5].*\r\n(?:.+\r\n)*Lobster-Api-Version:[\t ]*1[\t ]*\r\n/i;
+      /^[\r\n]*HTTP\/1\.1 [2-5].*\r\n(?:.+\r\n)*Honk-Api-Version:[\t ]*1[\t ]*\r\n/i;
     assert.ok(!isReused.get(id) || isUsual.test(text), JSON.stringify([text, cut]));
     reused += isReused.get(id) ? 1 : 0;
     isReused.delete(id);

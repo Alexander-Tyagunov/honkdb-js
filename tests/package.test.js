@@ -28,7 +28,7 @@ const FILES = [
 ];
 const MODULES = ["buffer", "crypto", "fs", "fs/promises", "http", "net", "path", "tls", "util"];
 // A token, a private key, and the folder of a person.
-const PRIVATE = /lob_[0-9a-f]{8}|BEGIN [A-Z ]*PRIVATE|\/Users\/|\/home\/|[A-Z]:\\Users/;
+const PRIVATE = /hnk_[0-9a-f]{8}|BEGIN [A-Z ]*PRIVATE|\/Users\/|\/home\/|[A-Z]:\\Users/;
 const UNSAFE = /\beval\(|new Function|console\.\w+\(/;
 const textOf = (name) => readFileSync(join(SOURCE, name), "utf8");
 
@@ -36,7 +36,7 @@ test("BLD-06: the package has only these files, without private data", () => {
   const { files } = JSON.parse(readFileSync(join(PACKAGE, "package.json"), "utf8"));
   assert.deepEqual(files, ["src/*.js", "src/index.d.ts"]);
   assert.deepEqual(readdirSync(SOURCE, { recursive: true }).sort(), FILES);
-  for (const text of [`lob_${"0".repeat(64)}`, "-----BEGIN EC " + "PRIVATE KEY", "/Users/a"]) {
+  for (const text of [`hnk_${"0".repeat(64)}`, "-----BEGIN EC " + "PRIVATE KEY", "/Users/a"]) {
     assert.match(text, PRIVATE);
   }
   for (const name of FILES) assert.doesNotMatch(textOf(name), PRIVATE, name);

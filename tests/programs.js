@@ -14,14 +14,14 @@ export const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 const OPENSSL = ["/opt/homebrew/bin/openssl", "/usr/local/bin/openssl", "/usr/bin/openssl"];
 export const PROGRAMS = Object.freeze({
   __proto__: null,
-  lobster: resolve(process.env.LOBSTER_BIN ?? "LOBSTER_BIN-is-not-set"),
+  honk: resolve(process.env.HONK_BIN ?? "HONK_BIN-is-not-set"),
   openssl: OPENSSL.find((path) => existsSync(path)) ?? OPENSSL.at(-1),
   node: process.execPath,
 });
 const LIMIT_MS = 60_000;
 
 /** The folder for all files of the tests. */
-export const ROOT = mkdtempSync(join(tmpdir(), "lobster-sdk-"));
+export const ROOT = mkdtempSync(join(tmpdir(), "honk-sdk-"));
 const home = mkdtempSync(join(ROOT, "home-"));
 const started = [];
 // After Ctrl+C, the end of a test does not stop its programs.
@@ -37,7 +37,7 @@ for (const name of ["SIGINT", "SIGTERM"]) process.once(name, () => process.exit(
 export function start(name, parts, { variables = {}, ...options } = {}) {
   if (!PROGRAMS[name]) throw new Error("this program is not in the list");
   if (!existsSync(PROGRAMS[name])) {
-    throw new Error(`no program ${name}: LOBSTER_BIN must name the server`);
+    throw new Error(`no program ${name}: HONK_BIN must name the server`);
   }
   const env = { HOME: home, LC_ALL: "C", ...variables };
   const child = spawn(PROGRAMS[name], parts, { cwd: home, ...options, env, shell: false });

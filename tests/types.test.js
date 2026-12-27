@@ -180,7 +180,7 @@ test("a wrong type in an answer is never an error of JavaScript", async (t) => {
         use(await call(client));
         assert.equal(status, 200, shown);
       } catch (error) {
-        assert.ok(error instanceof sdk.LobsterError, `${shown}: ${error}`);
+        assert.ok(error instanceof sdk.HonkError, `${shown}: ${error}`);
         // The guard in `Call` is only for faults that nobody knows, so nothing here needs it.
         assert.ok(!`${error.message}${error.detail}`.includes("not readable"), shown);
         error.serverMessage()?.placeIn("x");
@@ -211,7 +211,7 @@ test("a wrong type in a line of an export is never an error of JavaScript", asyn
     try {
       for await (const row of await client.export("orders")) inspect(row);
     } catch (error) {
-      assert.ok(error instanceof sdk.LobsterError, `${text}: ${error}`);
+      assert.ok(error instanceof sdk.HonkError, `${text}: ${error}`);
       assert.ok(!`${error.message}${error.detail}`.includes("not readable"), text);
       error.serverMessage()?.placeIn("x");
     }

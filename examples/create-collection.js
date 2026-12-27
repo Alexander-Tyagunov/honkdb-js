@@ -1,4 +1,4 @@
-import { Client } from "lobsterdb";
+import { Client } from "honkdb";
 
 const change = {
   op: "create_collection",
@@ -8,7 +8,7 @@ const change = {
     { name: "scan", type: "file" },
   ],
 };
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.write([change], { reason: "a place for documents" });
 } finally {

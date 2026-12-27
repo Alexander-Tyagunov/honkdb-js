@@ -1,4 +1,4 @@
-import { Client, LobsterError, Ref, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, Ref, UnknownOutcomeError } from "honkdb";
 
 const create = {
   collection: "staff",
@@ -11,7 +11,7 @@ const changes = [
   { op: "insert", collection: "staff", ref: "ada", record: { name: "Ada" } },
   { op: "insert", collection: "staff", record: { name: "Bo", boss: new Ref("ada") } },
 ];
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.dryRunLoad(changes, { create });
   const saved = await db.load(changes, { create, reason: "the staff list" });
@@ -19,7 +19,7 @@ try {
   const { rows } = await db.query("staff | sort id | select name, boss.name");
   for (const [name, boss] of rows) console.log(name, boss);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isOpen = error instanceof UnknownOutcomeError;
   const text = isOpen ? "Saved or not: look before you send it again" : "There was an error";
   console.error(`${text}: ${error.message}`);

@@ -173,7 +173,7 @@ test("SDK-11: names stay in their part of the address", async (t) => {
   const lines = server.requests[0].split("\r\n");
   const target = "/v1/file?collection=..%2Fv1%2Fwrite&id=7&field=a%26b%3Dc%27%28%2A%29";
   assert.equal(lines[0], `PUT ${target} HTTP/1.1`);
-  assert.ok(lines.includes("Lobster-File-Name: ..a%3Fc%3Dd%26id%3D9%23x%252e%2B%C3%A9.pdf"));
+  assert.ok(lines.includes("Honk-File-Name: ..a%3Fc%3Dd%26id%3D9%23x%252e%2B%C3%A9.pdf"));
   assert.ok(lines.includes("Content-Type: application/octet-stream"));
   const names = ["a/b", "a\\b", "C:a", "..", " . ", "", "a\r\nX: 1", "é".repeat(128), null];
   for (const wrong of names) {
@@ -304,7 +304,7 @@ test("a slow DNS does not break the time limit", async (t) => {
   });
   for (const options of [{ timeout: 200 }, { connectTimeout: 200, retries: 0 }]) {
     const start = performance.now();
-    await fails(sdk.LobsterError, () => clientFor(t, "https://example.com", options).write(WRITE));
+    await fails(sdk.HonkError, () => clientFor(t, "https://example.com", options).write(WRITE));
     assert.ok(performance.now() - start < 1000);
   }
   assert.equal(asked, 2);

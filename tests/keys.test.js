@@ -16,14 +16,14 @@ const SAVED = answer({ committed: true, inserted_ids: ["7"], change: 2 });
 const REPEATED = answer(
   { committed: true, inserted_ids: ["0", "8"], change: 2, defaults_complete: false },
   200,
-  ["Lobster-Replayed: yes"],
+  ["Honk-Replayed: yes"],
 );
 const RECORD = answer(result([["1", "1"]], ["int", "int"], ["id", "n"]));
 const PROXY = (status) => Buffer.from(`HTTP/1.1 ${status} X\r\nContent-Length: 0\r\n\r\n`);
 
 const refusal = (status, code) => answer({ error: { code, message: "x" } }, status);
 const info = (seconds = 3600, more = {}) =>
-  answer({ name: "lobsterdb", idempotency: seconds === null ? null : { seconds }, ...more });
+  answer({ name: "honkdb", idempotency: seconds === null ? null : { seconds }, ...more });
 const INFO = info();
 
 const isInfo = (request) => request.startsWith("GET /v1/info ");
@@ -116,7 +116,7 @@ test("an answer with the value ends it", async (t) => {
     [refusal(401, "unauthorized"), sdk.AuthError, "unauthorized"],
     [refusal(500, "internal"), ...isUnknown],
     [answer(Buffer.from("{")), ...isUnknown],
-    [answer({}, 502, [], { isLobster: false }), ...isUnknown],
+    [answer({}, 502, [], { isHonk: false }), ...isUnknown],
     [answer({}, 200, ["Content-Encoding: gzip"]), ...isUnknown],
   ];
   for (const [data, Kind, code] of cases) {
@@ -167,7 +167,7 @@ test("a silent server gets no repeat", async (t) => {
 });
 
 test("a server without keys", async (t) => {
-  const others = [answer({ name: "lobsterdb" }), answer({ idempotency: {} })];
+  const others = [answer({ name: "honkdb" }), answer({ idempotency: {} })];
   const refusals = [refusal(404, "not_found"), refusal(403, "not_allowed")];
   for (const data of [info(null), ...others, ...refusals]) {
     const { client, server } = await serve(t, [SAVED, null], [data]);

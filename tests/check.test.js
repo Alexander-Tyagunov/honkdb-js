@@ -1,4 +1,4 @@
-// Lobster-Request-Check: the client uses an answer only when it is the one to its request.
+// Honk-Request-Check: the client uses an answer only when it is the one to its request.
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -6,12 +6,12 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { CHECK_FAILED } from "../src/connection.js";
-import { LobsterError, ProtocolError, UnknownOutcomeError } from "../src/index.js";
+import { HonkError, ProtocolError, UnknownOutcomeError } from "../src/index.js";
 import { outputOf, PACKAGE } from "./programs.js";
 import * as support from "./support.js";
 import { answer, checkOf, clientFor, fails, OK, result, withCheck, WRITE } from "./support.js";
 
-const LINE = "Lobster-Request-Check: ";
+const LINE = "Honk-Request-Check: ";
 const OTHER = "0123456789abcdef".repeat(2);
 const ERROR = { error: { code: "not_unique", message: "PRIVATE" } };
 const FILE = ["Content-Disposition: attachment; filename*=UTF-8''a.txt"];
@@ -40,15 +40,15 @@ const WRONG = {
   quotes: add(`${LINE}"%s"\r\n`),
   "too short": (data, value) => withCheck(data, value.slice(1)),
   "too long": add(`${LINE}%s0\r\n`),
-  "another name": add("Lobster-Request-Checks: %s\r\n"),
-  "a name with _": add("Lobster_Request_Check: %s\r\n"),
+  "another name": add("Honk-Request-Checks: %s\r\n"),
+  "a name with _": add("Honk_Request_Check: %s\r\n"),
   "only in the early answer": (data, value) =>
     Buffer.concat([Buffer.from(`HTTP/1.1 103 Early\r\n${LINE}${value}\r\n\r\n`), data]),
-  "only in the body": (_, value) => answer({ "Lobster-Request-Check": value }),
+  "only in the body": (_, value) => answer({ "Honk-Request-Check": value }),
 };
 const RIGHT = {
   "small letters in the name": add(`${LINE.toLowerCase()}%s\r\n`),
-  "spaces around the value": add("Lobster-Request-Check:\t %s \t\r\n"),
+  "spaces around the value": add("Honk-Request-Check:\t %s \t\r\n"),
 };
 
 const falseServer = (t, reply) => support.falseServer(t, reply, { hasCheck: false });
@@ -87,7 +87,7 @@ test("each attempt has a new value", async (t) => {
     () => other.health(),
     () => other.ready(),
   ];
-  for (const call of calls) await call().catch((error) => assert.ok(error instanceof LobsterError));
+  for (const call of calls) await call().catch((error) => assert.ok(error instanceof HonkError));
   const requests = [...server.requests, ...silent.requests];
   assert.equal(requests.length, 15 + calls.length);
   assert.equal(new Set(requests.map(checkOf)).size, requests.length);
@@ -129,7 +129,7 @@ test("a read with a wrong value", async (t) => {
     409: answer(ERROR, 409),
     503: answer(ERROR, 503, ["Retry-After: 9"]),
     "a redirect": answer(Buffer.alloc(0), 302, ["Location: http://127.0.0.1:1/"]),
-    "a proxy": answer(Buffer.from("PRIVATE"), 502, [], { type: "text/html", isLobster: false }),
+    "a proxy": answer(Buffer.from("PRIVATE"), 502, [], { type: "text/html", isHonk: false }),
     "an empty answer": Buffer.from("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"),
   };
   for (const [name, change] of Object.entries(WRONG)) {
@@ -138,7 +138,7 @@ test("a read with a wrong value", async (t) => {
         const server = await changed(t, change, data);
         const client = clientFor(t, server, { retries: 5 });
         const error = await fails(ProtocolError, () => client.query("things"), CHECK_FAILED);
-        assert.match(error.message, /must support Lobster-Request-Check/);
+        assert.match(error.message, /must support Honk-Request-Check/);
         isEmpty(error);
         // One repeat, and on a new connection.
         assert.deepEqual([server.requests.length, server.connections], [2, 2]);
@@ -274,7 +274,7 @@ test("the repeat stays inside the limits", async (t) => {
     return OK;
   });
   const start = performance.now();
-  await fails(LobsterError, () => clientFor(t, slow, { timeout: 500 }).query("things"));
+  await fails(HonkError, () => clientFor(t, slow, { timeout: 500 }).query("things"));
   assert.ok(performance.now() - start < 2000);
 });
 
@@ -323,7 +323,7 @@ test("a look at the server after a broken connection", async (t) => {
     try {
       assert.equal(await client[name](), false);
       assert.equal(waits, 0);
-      await fails(LobsterError, () => client.query("things"), "connection_failed");
+      await fails(HonkError, () => client.query("things"), "connection_failed");
       assert.equal(waits, 5);
     } finally {
       Math.random = random;

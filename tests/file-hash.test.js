@@ -37,7 +37,7 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
 function fileAnswer(content, ...hashes) {
   const name = "Content-Disposition: attachment; filename*=UTF-8''a.txt";
-  const headers = [name, ...hashes.map((one) => `Lobster-File-Sha256: ${one}`)];
+  const headers = [name, ...hashes.map((one) => `Honk-File-Sha256: ${one}`)];
   return answer(content, 200, headers, { type: "application/octet-stream" });
 }
 
@@ -168,11 +168,11 @@ test("the hash goes only into its header", async (t) => {
   }
   const [withHash, withoutFile, without] = server.requests;
   assert.ok(withHash.includes("&expected=sha256 HTTP/1.1\r\n"));
-  assert.ok(withHash.includes(`\r\nLobster-File-Expected: ${hash}\r\n`));
+  assert.ok(withHash.includes(`\r\nHonk-File-Expected: ${hash}\r\n`));
   assert.equal(withHash.split(hash).length, 2);
   assert.ok(withoutFile.includes("&expected=null HTTP/1.1\r\n"));
   assert.ok(!without.includes("expected"));
-  for (const one of [withoutFile, without]) assert.ok(!one.includes("Lobster-File-Expected"));
+  for (const one of [withoutFile, without]) assert.ok(!one.includes("Honk-File-Expected"));
 });
 
 test("a wrong hash is not sent", async (t) => {

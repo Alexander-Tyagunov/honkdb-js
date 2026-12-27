@@ -1,4 +1,4 @@
-// A client for a LobsterDB server. Values in an answer are data that other people wrote.
+// A client for a HonkDB server. Values in an answer are data that other people wrote.
 
 export { Client } from "./client.js";
 export { Result } from "./decode.js";
@@ -7,7 +7,7 @@ export {
   BusyError,
   ConfigError,
   ConnectionFailed,
-  LobsterError,
+  HonkError,
   NoteExistsError,
   ProtocolError,
   RecordChangedError,

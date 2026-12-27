@@ -1,7 +1,7 @@
-import { AuthError, BusyError, Client, LobsterError } from "lobsterdb";
+import { AuthError, BusyError, Client, HonkError } from "honkdb";
 
 const query = "products | where prise > 100";
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.query(query);
 } catch (error) {
@@ -9,7 +9,7 @@ try {
     console.log("The token is not valid, or its role is too small");
   } else if (error instanceof BusyError) {
     console.log("The server is busy. Try it again later");
-  } else if (error instanceof LobsterError) {
+  } else if (error instanceof HonkError) {
     console.log(error.message);
     // The text of the server is for the screen of a developer, and not for a log.
     const said = error.serverMessage();

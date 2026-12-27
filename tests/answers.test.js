@@ -129,7 +129,7 @@ test("a second answer that waits in the system is not for the next request", asy
     const server = require("node:net").createServer((socket) => {
       socket.on("error", () => {});
       socket.on("data", (request) => {
-        const [line] = /Lobster-Request-Check: .+\\r\\n/.exec(request);
+        const [line] = /Honk-Request-Check: .+\\r\\n/.exec(request);
         const at = ok.indexOf("\\n") + 1;
         socket.write(Buffer.concat([ok.subarray(0, at), Buffer.from(line), ok.subarray(at)]));
         setTimeout(() => socket.write(wrong), 30);
@@ -173,13 +173,13 @@ test("a connection stays open only after a usual answer", async (t) => {
     "another Keep-Alive": answer(body, 200, ["Keep-Alive: x"]),
     chunks: change(
       /Content-Length[^]*$/,
-      `Transfer-Encoding: chunked\r\nLobster-Api-Version: 1\r\n\r\n` +
+      `Transfer-Encoding: chunked\r\nHonk-Api-Version: 1\r\n\r\n` +
         `${chunked.length.toString(16)}\r\n${chunked}\r\n0\r\n\r\n`,
     ),
-    "no version": answer(body, 200, [], { isLobster: false }),
+    "no version": answer(body, 200, [], { isHonk: false }),
     "another version": change("Version: 1", "Version: 2"),
-    "an error of a proxy": answer("no", 502, [], { type: "text/html", isLobster: false }),
-    "an error without its version": answer(refused, 400, [], { isLobster: false }),
+    "an error of a proxy": answer("no", 502, [], { type: "text/html", isHonk: false }),
+    "an error without its version": answer(refused, 400, [], { isHonk: false }),
     "an error without a code": answer({}, 400),
     "a wrong type": answer(body, 200, [], { type: "text/html" }),
     "wrong JSON": answer(Buffer.from("{")),
@@ -339,7 +339,7 @@ test("SDK-07: data is in no text of an error or a result", async (t) => {
   for (const status of [400, 401, 403, 404, 409, 413, 418, 500, 503, 507]) {
     const client = clientFor(t, await falseServer(t, answer(body, status)), { retries: 0 });
     for (const action of [() => client.query("x"), () => client.write(WRITE)]) {
-      const error = await fails(sdk.LobsterError, action);
+      const error = await fails(sdk.HonkError, action);
       assert.equal(error.serverMessage().message, "PRIVATE");
       const all = shown(error) + shown(error.serverMessage()) + String(structuredClone(error));
       assert.ok(!all.includes("PRIVATE"));
@@ -444,7 +444,7 @@ test("SDK-15: the name of a file is only a text", async (t) => {
     extra: (socket) => socket.end(),
   });
   const missing = join(inner, "cut");
-  await fails(sdk.LobsterError, () => clientFor(t, cut).downloadFile("a", 1, "f", { to: missing }));
+  await fails(sdk.HonkError, () => clientFor(t, cut).downloadFile("a", 1, "f", { to: missing }));
   assert.ok(!existsSync(missing));
   assert.ok(!JSON.stringify(readdirSync(folder)).includes(MARKER));
 });

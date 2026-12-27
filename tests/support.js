@@ -13,7 +13,7 @@ import { outputOf, ROOT, start } from "./programs.js";
 
 export { pause };
 // It looks like a token, so that a test finds it in a text. No server knows it.
-export const MARKER = `lob_${"marker".repeat(8)}`;
+export const MARKER = `hnk_${"marker".repeat(8)}`;
 export const REQUEST_ID = "0123456789abcdef".repeat(2);
 export const WRITE = [{ op: "delete", collection: "things", id: 1 }];
 
@@ -24,19 +24,19 @@ export function folderFor(t) {
   return folder;
 }
 
-/** Starts `lobster serve` with an empty database, or with the shop when `content` is "demo". */
+/** Starts `honk serve` with an empty database, or with the shop when `content` is "demo". */
 export async function realServer(t, options = {}) {
   const { tls, listen = "127.0.0.1:0", flags = [], content = "new" } = options;
   const folder = folderFor(t);
-  const db = join(folder, "shop.lobster");
-  await outputOf("lobster", [content, db]);
+  const db = join(folder, "shop.honk");
+  await outputOf("honk", [content, db]);
   const addToken = (name, role) =>
-    outputOf("lobster", ["token", "add", db, name, "--role", role, "--days", "1"]);
+    outputOf("honk", ["token", "add", db, name, "--role", role, "--days", "1"]);
   const token = await addToken("admin", "admin");
   const more = tls ? ["--tls-cert", join(tls, "cert.pem"), "--tls-key", join(tls, "key.pem")] : [];
   let child;
   const serve = (place) => {
-    child = start("lobster", ["serve", db, "--listen", place, ...flags, ...more], {
+    child = start("honk", ["serve", db, "--listen", place, ...flags, ...more], {
       stdio: ["ignore", "ignore", "pipe"],
     });
     return new Promise((resolve, reject) => {
@@ -70,13 +70,13 @@ export function withCheck(data, value) {
   const start = /HTTP\/1\.1 [2-9][0-9]{2}[^\r\n]*\r\n/.exec(bytes.toString("latin1", 0, 5000));
   if (!start) return bytes;
   const at = start.index + start[0].length;
-  const line = Buffer.from(`Lobster-Request-Check: ${value}\r\n`);
+  const line = Buffer.from(`Honk-Request-Check: ${value}\r\n`);
   return Buffer.concat([bytes.subarray(0, at), line, bytes.subarray(at)]);
 }
 
 /** The random value of a request. */
 export function checkOf(request) {
-  const found = [...request.matchAll(/\r\nLobster-Request-Check: ([0-9a-f]{32})\r\n/g)];
+  const found = [...request.matchAll(/\r\nHonk-Request-Check: ([0-9a-f]{32})\r\n/g)];
   assert.equal(found.length, 1);
   return found[0][1];
 }
@@ -119,7 +119,7 @@ export async function falseServer(t, reply, options = {}) {
         }
         if (socket.destroyed) return;
         // A program that is not our client sends no value.
-        const isOurs = hasCheck && request.includes("Lobster-Request-Check");
+        const isOurs = hasCheck && request.includes("Honk-Request-Check");
         socket.write(isOurs ? withCheck(next, checkOf(request)) : next);
         await extra?.(socket);
       }
@@ -149,10 +149,10 @@ export async function falseServer(t, reply, options = {}) {
 
 /** Writes an answer as the contract describes it. */
 export function answer(body, status = 200, headers = [], options = {}) {
-  const { type = "application/json", isLobster = true } = options;
+  const { type = "application/json", isHonk = true } = options;
   const data = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
   const lines = [`HTTP/1.1 ${status} X`, `Content-Type: ${type}`, `Content-Length: ${data.length}`];
-  if (isLobster) lines.push("Lobster-Api-Version: 1", `Lobster-Request-Id: ${REQUEST_ID}`);
+  if (isHonk) lines.push("Honk-Api-Version: 1", `Honk-Request-Id: ${REQUEST_ID}`);
   return Buffer.concat([Buffer.from([...lines, ...headers, "", ""].join("\r\n")), data]);
 }
 

@@ -8,7 +8,7 @@ import { MAX_DEPTH, problemOf, readJson, readSources, writeJson } from "../src/j
 import { chanceOf } from "./support.js";
 
 const MAX_VALUES = 2_000_000;
-const ROUNDS = Number(process.env.LOBSTER_ROUNDS ?? 20_000);
+const ROUNDS = Number(process.env.HONK_ROUNDS ?? 20_000);
 
 /** Counts commas, and lists with objects, from the parsed value. */
 function count(value) {

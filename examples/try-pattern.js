@@ -1,6 +1,6 @@
-import { Client, LobsterError } from "lobsterdb";
+import { Client, HonkError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { parts, values, column } = await db.tryPattern("[A-Z]{2}", {
     values: ["DE", "De", "D"],
@@ -11,7 +11,7 @@ try {
   for (const { fits, stopsAt } of values) console.log(fits, stopsAt);
   console.log(`${column.fits} fit, ${column.breaks} do not`);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`No answer: ${error.message}`);
   process.exitCode = 1;
 } finally {

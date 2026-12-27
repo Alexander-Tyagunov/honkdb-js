@@ -1,4 +1,4 @@
-// Answers and requests as in the HTTP API of LobsterDB. They need no real server.
+// Answers and requests as in the HTTP API of HonkDB. They need no real server.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -163,7 +163,7 @@ test("errors have the code of the server", async (t) => {
     await fails(Kind, () => client.query("things"), code);
     assert.equal(server.requests.length, [429, 503].includes(status) ? 3 : 2);
     // A proxy between them can answer without a word from the server.
-    const proxy = answer(body, status, wait, { isLobster: false });
+    const proxy = answer(body, status, wait, { isHonk: false });
     for (const data of [proxy, answer({ error: { message: "x" } }, status)]) {
       const other = await falseServer(t, data);
       await fails(sdk.UnknownOutcomeError, () => clientFor(t, other).write(WRITE));
@@ -171,8 +171,8 @@ test("errors have the code of the server", async (t) => {
     }
   }
   const body = { error: { code: "PRIVATE text", message: "x" } };
-  const headers = ["Lobster-Request-Id: PRIVATE"];
-  const server = await falseServer(t, answer(body, 500, headers, { isLobster: false }));
+  const headers = ["Honk-Request-Id: PRIVATE"];
+  const server = await falseServer(t, answer(body, 500, headers, { isHonk: false }));
   const client = clientFor(t, server);
   const error = await fails(sdk.ServerError, () => client.query("things"), "internal");
   assert.equal(error.requestId, null);
@@ -210,7 +210,7 @@ test("the answer to a write", async (t) => {
   assert.equal(got.defaultsComplete, false);
 });
 
-const REPLAYED = ["Lobster-Replayed: yes"];
+const REPLAYED = ["Honk-Replayed: yes"];
 const LARGEST = 2n ** 63n - 1n;
 
 const clientOf = async (t, body, headers) =>
@@ -233,7 +233,7 @@ test("only a repeated answer has the id 0", async (t) => {
   assert.equal((await plain.write(WRITE)).replayed, false);
   assert.deepEqual(got.insertedIds, [7, null, 9]);
   assert.deepEqual([got.defaults, got.defaultsComplete], [[], false]);
-  for (const headers of [[], ["Lobster-Replayed: no"]]) {
+  for (const headers of [[], ["Honk-Replayed: no"]]) {
     const client = await clientOf(t, body, headers);
     await fails(sdk.UnknownOutcomeError, () => client.write(WRITE));
   }
@@ -248,7 +248,7 @@ test("a code of another version of the API", async (t) => {
   const good = answer({ error: { code: "not_unique", message: "x" } }, 409);
   for (const value of ["2", "", "1, 1", "10"]) {
     const text = good.toString("latin1");
-    const other = text.replace("Lobster-Api-Version: 1", `Lobster-Api-Version: ${value}`);
+    const other = text.replace("Honk-Api-Version: 1", `Honk-Api-Version: ${value}`);
     assert.notEqual(other, text);
     const client = clientFor(t, await falseServer(t, Buffer.from(other, "latin1")));
     await fails(sdk.UnknownOutcomeError, () => client.write(WRITE));

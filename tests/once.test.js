@@ -50,7 +50,7 @@ test("the id of a change is the checked one", async (t) => {
   ];
   await client.write(changing(make()), changing({ reason: "why" }));
   assert.deepEqual(JSON.parse(bodyOf(server.requests[0])), { changes: wanted, reason: "why" });
-  await fails(sdk.LobsterError, () => client.dryRun(changing(make())));
+  await fails(sdk.HonkError, () => client.dryRun(changing(make())));
   const second = JSON.parse(bodyOf(server.requests[1]));
   assert.deepEqual(second, { changes: wanted, dry_run: true });
   // The wrong value first: the client refuses it.
@@ -157,7 +157,7 @@ test("an uploaded file is the checked one", async (t) => {
   content.fill(0);
   await upload;
   assert.match(server.requests[0], /\r\nContent-Type: text\/plain\r\n[^]*\r\n\r\ndata$/);
-  assert.match(server.requests[0], /\r\nLobster-File-Name: a\.txt\r\n/);
+  assert.match(server.requests[0], /\r\nHonk-File-Name: a\.txt\r\n/);
 });
 
 test("the values of edit are the checked ones", async (t) => {

@@ -1,11 +1,11 @@
 import { open, rename, rm } from "node:fs/promises";
 
-import { Client, LobsterError } from "lobsterdb";
+import { Client, HonkError } from "honkdb";
 
 const lineOf = (row) =>
   `${row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join()}\n`;
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 const file = await open("orders.csv.new", "w");
 try {
   const orders = await db.export("orders | sort id | select id, status, total");
@@ -22,7 +22,7 @@ try {
 } catch (error) {
   await file.close();
   await rm("orders.csv.new", { force: true });
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`Not complete: ${error.message}`);
   process.exitCode = 1;
 } finally {

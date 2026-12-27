@@ -122,7 +122,7 @@ test("an error in a function of the program does not come into the call", async 
     );
     await client.close();`;
   const kinds = { signal: "saved: 2", abort: "client: AbortError unknown_outcome" };
-  const info = answer({ name: "lobsterdb", idempotency: { seconds: 3600 } });
+  const info = answer({ name: "honkdb", idempotency: { seconds: 3600 } });
   for (const KEYS of ["yes", "no"]) {
     for (const [KIND, end] of Object.entries(kinds)) {
       const server = await falseServer(t, async (request) => {

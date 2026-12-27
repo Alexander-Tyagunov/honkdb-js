@@ -1,6 +1,6 @@
-import { Client, RecordChangedError } from "lobsterdb";
+import { Client, RecordChangedError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { name, content: old, sha256 } = await db.downloadFile("documents", 1, "scan");
   if (sha256 === null) throw new Error("This server does not tell the hash of a file");

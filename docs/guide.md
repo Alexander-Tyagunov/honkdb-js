@@ -8,13 +8,13 @@ shop, and compares their output with this page.
 ## Query
 
 Make a token with the role `read`, see
-[Tokens](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#tokens). Your program gets it from
-your store for secrets, here in the variable `LOBSTER_TOKEN`. The client does not read the variable by itself.
+[Tokens](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#tokens). Your program gets it from
+your store for secrets, here in the variable `HONK_TOKEN`. The client does not read the variable by itself.
 
 ```js
-import { Client, LobsterError, Param } from "lobsterdb";
+import { Client, HonkError, Param } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const result = await db.query(
     "products | where price > $least | sort -price | take 3 | select name, price",
@@ -22,7 +22,7 @@ try {
   );
   for (const [name, price] of result.rows) console.log(name, price);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`No answer: ${error.message}`);
   process.exitCode = 1;
 } finally {
@@ -38,7 +38,7 @@ White Desk 136.99
 
 - **Put each value into the second argument and never into the text of the query.** The server reads the query first and
   uses the value after that, so a value cannot change the query. See
-  [Parameters](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/lobsterquery.md#parameters).
+  [Parameters](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/honkquery.md#parameters).
 - A result has `columns`, `types`, `rows` and `stats`. `result.records()` gives objects with the names of the columns.
   They have no prototype, so a column with the name `__proto__` is only a column.
 - An answer has at most 1,000 rows, or `maxRows` in the third argument, which can be up to 100,000.
@@ -60,12 +60,12 @@ the program does not need the memory for all of them. All rows are from one mome
 ```js
 import { open, rename, rm } from "node:fs/promises";
 
-import { Client, LobsterError } from "lobsterdb";
+import { Client, HonkError } from "honkdb";
 
 const lineOf = (row) =>
   `${row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join()}\n`;
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 const file = await open("orders.csv.new", "w");
 try {
   const orders = await db.export("orders | sort id | select id, status, total");
@@ -82,7 +82,7 @@ try {
 } catch (error) {
   await file.close();
   await rm("orders.csv.new", { force: true });
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`Not complete: ${error.message}`);
   process.exitCode = 1;
 } finally {
@@ -108,7 +108,7 @@ rows were saved
 
 ## Values
 
-| LobsterDB | In an answer | As a parameter |
+| HonkDB | In an answer | As a parameter |
 | --- | --- | --- |
 | `string`, `choice` | `string` | `string` |
 | `bool` | `boolean` | `boolean` |
@@ -146,14 +146,14 @@ that you name, gives them to your function and saves what it returns. This needs
 **This example changes item 2.** Try it with the demo shop.
 
 ```js
-import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, UnknownOutcomeError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.edit("items", 2, ["quantity"], ({ quantity }) => ({ quantity: quantity + 1 }));
   console.log("item 2 has one more");
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isUnknown = error instanceof UnknownOutcomeError;
   const text = isUnknown ? "Saved or not: look before you do it again" : "Not saved";
   console.error(`${text}: ${error.message}`);
@@ -192,14 +192,14 @@ All changes of one call are saved, or none. This needs a token with the role `wr
 **This example changes product 1 and deletes item 1.** Try it with the demo shop.
 
 ```js
-import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, UnknownOutcomeError } from "honkdb";
 
 const changes = [
   { op: "insert", collection: "products", record: { name: "Lamp", price: "24.50" } },
   { op: "update", collection: "products", id: 1, record: { price: "24.50" } },
   { op: "delete", collection: "items", id: 1 },
 ];
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const preview = await db.dryRun(changes);
   for (const { id, before, after } of preview.records) {
@@ -208,7 +208,7 @@ try {
   const saved = await db.write(changes, { reason: "new prices" });
   console.log("the new product has the id", saved.insertedIds[0]);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isUnknown = error instanceof UnknownOutcomeError;
   const text = isUnknown ? "Saved or not: look before you send it again" : "Not saved";
   console.error(`${text}: ${error.message}`);
@@ -226,8 +226,8 @@ the new product has the id 501
 ```
 
 `dryRun` checks the changes and saves nothing. `reason` goes into the
-[history](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#history-and-undo). The
-[server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#requests) describes the other
+[history](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#history-and-undo). The
+[server](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#requests) describes the other
 operations, such as `undo` and `create_collection`.
 
 `insertedIds` has one entry for each `insert`, in their order. **An entry can be `null`.** This happens only when the
@@ -248,7 +248,7 @@ load more: see `loadBytes` of `info()`. `create` makes a new collection in the s
 label in `ref`, and a later change can have a link to its record with `Ref`.
 
 ```js
-import { Client, LobsterError, Ref, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, Ref, UnknownOutcomeError } from "honkdb";
 
 const create = {
   collection: "staff",
@@ -261,7 +261,7 @@ const changes = [
   { op: "insert", collection: "staff", ref: "ada", record: { name: "Ada" } },
   { op: "insert", collection: "staff", record: { name: "Bo", boss: new Ref("ada") } },
 ];
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.dryRunLoad(changes, { create });
   const saved = await db.load(changes, { create, reason: "the staff list" });
@@ -269,7 +269,7 @@ try {
   const { rows } = await db.query("staff | sort id | select name, boss.name");
   for (const [name, boss] of rows) console.log(name, boss);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isOpen = error instanceof UnknownOutcomeError;
   const text = isOpen ? "Saved or not: look before you send it again" : "There was an error";
   console.error(`${text}: ${error.message}`);
@@ -299,7 +299,7 @@ Bo Ada
   already.
 - The time limit is 150,000 ms, or `fileTimeout`. Other writes wait while the server writes the load, so use several
   loads when they must not wait. Each load is a transaction of its own.
-- `create` and labels are a draft in LobsterDB. Names and rules can change.
+- `create` and labels are a draft in HonkDB. Names and rules can change.
 
 ### Add fields to a collection
 
@@ -308,7 +308,7 @@ Bo Ada
 shop, and start with the dry run:
 
 ```js
-import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, UnknownOutcomeError } from "honkdb";
 
 const change = {
   op: "add_fields",
@@ -324,7 +324,7 @@ function problemOf(addedFields) {
   return roles.flat().some(Boolean) ? "Roles of the database could use the field" : null;
 }
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { addedFields } = await db.dryRun([change]);
   const problem = problemOf(addedFields);
@@ -339,7 +339,7 @@ try {
     console.log("saved");
   }
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isOpen = error instanceof UnknownOutcomeError;
   const open = "Saved or not: look before you send it again";
   console.error(isOpen ? open : `Not saved: ${error.message}`);
@@ -377,10 +377,10 @@ new name into links, unique groups and saved rules. **This example renames the f
 only when you add the word `save`:
 
 ```js
-import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, UnknownOutcomeError } from "honkdb";
 
 const change = { op: "rename_field", collection: "customers", field: "language", to: "speaks" };
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { renamed, outside, olderVersions } = await db.dryRun([change]);
   if (!renamed?.length) {
@@ -401,7 +401,7 @@ try {
     }
   }
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isOpen = error instanceof UnknownOutcomeError;
   const open = "Saved or not: look before you send it again";
   console.error(isOpen ? open : `Not saved: ${error.message}`);
@@ -427,7 +427,7 @@ For a collection:
 
 - **Show `outside` to a person before you save.** Programs, saved queries and exports outside of the database keep the
   old name. A request with the old name then fails with the code `unknown_name`, also a query with `as of`.
-- **`olderVersions` is there when older versions of LobsterDB cannot open the file after this change.** It comes with
+- **`olderVersions` is there when older versions of HonkDB cannot open the file after this change.** It comes with
   the first rename in a file. Make a backup before it if you perhaps need such a version again.
 - There is no undo of a rename. Send a second one with the names the other way round.
 - `renamed` has one entry for each new name, in the dry run and after the write. `rulesChanged` and `linksChanged` are
@@ -471,11 +471,11 @@ with a [key](#send-a-write-again-with-a-key). Give each write its own `reason`, 
 ```js
 import { randomUUID } from "node:crypto";
 
-import { Client, UnknownOutcomeError } from "lobsterdb";
+import { Client, UnknownOutcomeError } from "honkdb";
 
 const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
 const reason = `a new lamp, ${randomUUID()}`;
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 
 async function isInHistory() {
   let count = 0;
@@ -509,7 +509,7 @@ it is saved
 A slow server can save the changes after you looked. When a write must not happen two times, give its record a field
 with a unique value, such as the number of an order. The server then refuses the second write with the code
 `not_unique`. A token with a [role of the
-database](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#tokens) cannot read the history, so
+database](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#tokens) cannot read the history, so
 look for such a value with a query.
 
 ### Send a write again with a key
@@ -522,11 +522,11 @@ not set it.
 write can be saved twice.
 
 ```js
-import { Client, SavedAnswerUnavailableError, UnknownOutcomeError } from "lobsterdb";
+import { Client, SavedAnswerUnavailableError, UnknownOutcomeError } from "honkdb";
 
 const changes = [{ op: "insert", collection: "products", record: { name: "Lamp" } }];
 const options = { writeKeys: true };
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN, options);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN, options);
 try {
   const saved = await db.write(changes);
   console.log(saved.replayed ? "saved, and the answer came again" : "saved");
@@ -557,7 +557,7 @@ there is no new try.
 - **A `SavedAnswerUnavailableError` means that the write is saved.** Do not send it again. An earlier try saved it, and
   since then the token lost a right that the answer needs. Without its complete role, the token cannot ask about keys
   any more, and you get an `UnknownOutcomeError`. The error comes only with keys, and it is no `UnknownOutcomeError` and
-  no `RequestError`. Look for it before you catch each `LobsterError` as "not saved". `edit` ends with it too, and does
+  no `RequestError`. Look for it before you catch each `HonkError` as "not saved". `edit` ends with it too, and does
   not run your function again.
 - `replayed` is `true` when an earlier try had already saved the changes. The answer then has no `defaults` and no
   `triggers`, and `defaultsComplete` is `false`. An entry of `insertedIds` can be `null`, which means that the server
@@ -565,11 +565,11 @@ there is no new try.
 - Before the first write, the client asks the server with one more request if it knows keys, and keeps the answer for 10
   minutes. It asks again before it repeats a write. Without support, it sends the write one time and without a key. When
   the question fails, the write is not sent, and you get the error of the question.
-- All servers behind one address must be one LobsterDB, and not copies. A database from a backup, or from an export and
+- All servers behind one address must be one HonkDB, and not copies. A database from a backup, or from an export and
   an import, does not have the keys of later writes. A repeated write can then be saved a second time.
 - The server keeps 200,000 keys of one token, which is about 47 writes in a second over 70 minutes. More writes get a
   `BusyError`, and nothing is saved. Put several changes into one `write`.
-- **LobsterDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before it if you perhaps
+- **HonkDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before it if you perhaps
   need that version again.
 - If the server is replaced with a version without keys and back during one call, a write can be saved twice.
 - The client repeats no write when the clock of its computer went back, or after half of the time for which the server
@@ -582,7 +582,7 @@ there is no new try.
 A file is in a field of a record. This example makes a collection with such a field:
 
 ```js
-import { Client } from "lobsterdb";
+import { Client } from "honkdb";
 
 const change = {
   op: "create_collection",
@@ -592,7 +592,7 @@ const change = {
     { name: "scan", type: "file" },
   ],
 };
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.write([change], { reason: "a place for documents" });
 } finally {
@@ -603,9 +603,9 @@ try {
 This one saves a file and reads it again:
 
 ```js
-import { Client, ConfigError } from "lobsterdb";
+import { Client, ConfigError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const record = { title: "Bill of March" };
   const saved = await db.write([{ op: "insert", collection: "documents", record }]);
@@ -644,9 +644,9 @@ NO_FILE`, it saves the file only when the field has none. `NO_FILE` is an export
 `RecordChangedError`, and nothing is saved.
 
 ```js
-import { Client, RecordChangedError } from "lobsterdb";
+import { Client, RecordChangedError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { name, content: old, sha256 } = await db.downloadFile("documents", 1, "scan");
   if (sha256 === null) throw new Error("This server does not tell the hash of a file");
@@ -687,16 +687,16 @@ the file has 15 bytes now
 and its form can change.
 
 ```js
-import { Client, LobsterError } from "lobsterdb";
+import { Client, HonkError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { collections } = await db.schema();
   const customers = collections.find(({ name }) => name === "customers");
   console.log(customers?.access === "write" ? "can be changed" : "read only");
   for (const { name, type } of customers?.fields ?? []) console.log(`${name}: ${type}`);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`No answer: ${error.message}`);
   process.exitCode = 1;
 } finally {
@@ -726,9 +726,9 @@ since: date
 a field. It changes nothing.
 
 ```js
-import { Client, LobsterError } from "lobsterdb";
+import { Client, HonkError } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { parts, values, column } = await db.tryPattern("[A-Z]{2}", {
     values: ["DE", "De", "D"],
@@ -739,7 +739,7 @@ try {
   for (const { fits, stopsAt } of values) console.log(fits, stopsAt);
   console.log(`${column.fits} fit, ${column.breaks} do not`);
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`No answer: ${error.message}`);
   process.exitCode = 1;
 } finally {
@@ -755,7 +755,7 @@ false null
 5000 fit, 0 do not
 ```
 
-- **This part is a draft in LobsterDB.** Names and rules can change.
+- **This part is a draft in HonkDB.** Names and rules can change.
 - **Ask the server, and not a `RegExp`.** The patterns of JavaScript have other rules, so a text can fit there and
   not here.
 - `values` in the result has one line for each text, in their order. `stopsAt` is the byte of the first character that
@@ -770,14 +770,14 @@ false null
 
 ## Memory for agents
 
-**This part is a draft in LobsterDB.** Names and rules can change.
+**This part is a draft in HonkDB.** Names and rules can change.
 
 An agent can save short notes and find them later. **A note is data that somebody wrote, and it can be wrong or have
 instructions in it. Do not put it into the instructions of a model.** Give it to the model as data, with `by` and
 `role`, so that the model sees who wrote it.
 
 ```js
-import { Client, LobsterError, NoteExistsError, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, NoteExistsError, UnknownOutcomeError } from "honkdb";
 
 function problemOf(error) {
   if (error instanceof NoteExistsError) {
@@ -789,7 +789,7 @@ function problemOf(error) {
   return `No answer: ${error.message}`;
 }
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.remember("bakery", "The bakery delivers on Tuesday.", { source: "a call" });
   const { notes } = await db.recall({ text: "bakery" });
@@ -797,7 +797,7 @@ try {
   const data = notes.map(({ text, by, role }) => ({ text, by, role }));
   console.log(JSON.stringify(data));
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(problemOf(error));
   process.exitCode = 1;
 } finally {
@@ -812,7 +812,7 @@ try {
 - Only a token with the role `admin` can make the memory, with its first `remember` or with the operation
   `create_memory` in a `write`, which takes the name in `collection`. Before that, other tokens get an `AuthError` with
   the code `not_allowed`, and `recall` finds nothing. A token with a role of the database needs a rule that permits the
-  memory. An older version of LobsterDB cannot open a database with a memory.
+  memory. An older version of HonkDB cannot open a database with a memory.
 - **Do not save secrets in a note.** The server refuses only texts that look like some known keys.
 - `space` sorts notes, but it protects nothing: it does not stop another client that reads the notes.
 - `about` and `source` are claims of the writer. The server gives `by` and `role`.
@@ -862,7 +862,7 @@ and the same call would bring it back.
 ### Links and vectors
 
 ```js
-import { Client, LobsterError, Vector } from "lobsterdb";
+import { Client, HonkError, Vector } from "honkdb";
 
 // Ask your model for the numbers here. These only count two words.
 function meaning(text) {
@@ -871,7 +871,7 @@ function meaning(text) {
   return new Vector("two-words", [count("bread") + 0.1, count("invoice") + 0.1]);
 }
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   let rule = "The invoice comes by mail.";
   const first = await db.remember("payment", rule, { vector: meaning(rule) });
@@ -881,7 +881,7 @@ try {
   const { notes } = await db.recall({ text: question, vector: meaning(question) });
   for (const { topic, links } of notes) console.log(topic, links.includes(first.id));
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`No answer: ${error.message}`);
   process.exitCode = 1;
 } finally {
@@ -898,7 +898,7 @@ payment false
   question. A link to a note that is gone, or that the token cannot get, is a `RequestError` with the code
   `record_not_found`.
 - **An empty `note.links` does not mean that the note has no link.** It has only the notes that the token can get.
-- A `Vector` has the numbers that a model gives for a text, and the name of the model. LobsterDB has no model. It
+- A `Vector` has the numbers that a model gives for a text, and the name of the model. HonkDB has no model. It
   compares only vectors with the same name and as many numbers, so use one model for the notes and for the questions.
 - Give `recall` the text of the question too. A note without a vector is found only by its words.
 - A `Vector` takes a list, a `Float32Array` or a `Float64Array`. It refuses a blank name, an empty list, and numbers
@@ -915,7 +915,7 @@ can call it again: it cannot delete a newer text. The error `record_not_found` t
 In a `write`, the operation `forget` needs `version` too. The client refuses it without a valid one.
 
 **`forget` leaves the text in the history and in backups.** To remove it from the history, the owner of the database
-uses `lobster purge`. This does not change backups.
+uses `honk purge`. This does not change backups.
 
 ### What a log can see of a note
 
@@ -925,7 +925,7 @@ uses `lobster purge`. This does not change backups.
 
 ## Errors
 
-Each error of the client is a `LobsterError`.
+Each error of the client is a `HonkError`.
 
 | Class | Meaning | Can a write be saved? |
 | --- | --- | --- |
@@ -945,10 +945,10 @@ Each error of the client is a `LobsterError`.
 | `SavedAnswerUnavailableError` | an earlier try of the write is saved, but the server cannot show its answer. Do not send it again | **it is saved** |
 
 ```js
-import { AuthError, BusyError, Client, LobsterError } from "lobsterdb";
+import { AuthError, BusyError, Client, HonkError } from "honkdb";
 
 const query = "products | where prise > 100";
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   await db.query(query);
 } catch (error) {
@@ -956,7 +956,7 @@ try {
     console.log("The token is not valid, or its role is too small");
   } else if (error instanceof BusyError) {
     console.log("The server is busy. Try it again later");
-  } else if (error instanceof LobsterError) {
+  } else if (error instanceof HonkError) {
     console.log(error.message);
     // The text of the server is for the screen of a developer, and not for a log.
     const said = error.serverMessage();
@@ -1008,18 +1008,18 @@ secrets:
 ```js
 import { readFileSync } from "node:fs";
 
-import { Client, LobsterError } from "lobsterdb";
+import { Client, HonkError } from "honkdb";
 
 const db = new Client(
   "https://db.example.com:7600",
-  readFileSync(process.env.LOBSTER_TOKEN_FILE, "utf8").trim(),
+  readFileSync(process.env.HONK_TOKEN_FILE, "utf8").trim(),
   { ca: "company-ca.pem", timeout: 10_000, connectTimeout: 2_000, maxConnections: 4 },
 );
 try {
   const [[count]] = (await db.query("products | agg count()")).rows;
   console.log(count, "products");
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   console.error(`No answer: ${error.message}`);
   process.exitCode = 1;
 } finally {
@@ -1057,7 +1057,7 @@ slower.
 
 ### An answer to another request
 
-Each request has a new random value in the header `Lobster-Request-Check`, and the server sends it back. The client
+Each request has a new random value in the header `Honk-Request-Check`, and the server sends it back. The client
 compares it before it uses the status, a header or the body of the answer. When the value is missing, different or there
 two times, the client closes the connection. It sends a read one more time, on a new connection. If that fails too:
 
@@ -1077,14 +1077,14 @@ when the program runs**, so it must fit the query. The test run of a write in th
 saves nothing.
 
 ```ts
-import { Client, type Change } from "lobsterdb";
+import { Client, type Change } from "honkdb";
 
 interface Product {
   name: string;
   price: string;
 }
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN ?? "");
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN ?? "");
 try {
   const result = await db.query<Product>("products | sort id | take 1 | select name, price");
   for (const { name, price } of result.records()) console.log(name.toUpperCase(), price);
@@ -1148,5 +1148,5 @@ The client refuses Node.js 26.0 to 26.15.0, because their JSON parser can damage
 repairs this. The client also counts the levels and the values of an answer before it reads the JSON. That limits the
 memory, and it does not protect against this fault.
 
-[SECURITY.md](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/SECURITY.md#what-lobsterdb-does-not-protect)
-says what LobsterDB does not protect.
+[SECURITY.md](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/SECURITY.md#what-honkdb-does-not-protect)
+says what HonkDB does not protect.

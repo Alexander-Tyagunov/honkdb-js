@@ -1,7 +1,7 @@
-import { Client, LobsterError, UnknownOutcomeError } from "lobsterdb";
+import { Client, HonkError, UnknownOutcomeError } from "honkdb";
 
 const change = { op: "rename_field", collection: "customers", field: "language", to: "speaks" };
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 try {
   const { renamed, outside, olderVersions } = await db.dryRun([change]);
   if (!renamed?.length) {
@@ -22,7 +22,7 @@ try {
     }
   }
 } catch (error) {
-  if (!(error instanceof LobsterError)) throw error;
+  if (!(error instanceof HonkError)) throw error;
   const isOpen = error instanceof UnknownOutcomeError;
   const open = "Saved or not: look before you send it again";
   console.error(isOpen ? open : `Not saved: ${error.message}`);

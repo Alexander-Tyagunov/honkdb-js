@@ -17,7 +17,7 @@ import { checkSignal, checkTime } from "./settings.js";
 import { follow, sleep } from "./wait.js";
 
 const MAX_RUNS = 5;
-// LobsterQuery has no quotes for a name, so only these texts can go into a query. The list has each
+// HonkQuery has no quotes for a name, so only these texts can go into a query. The list has each
 // control character and each white space of Unicode. The server decides about all other letters.
 const ASCII = String.raw`\0-\/:-@\[-^\x60{-\x7f`;
 const OTHERS = String.raw`\x80-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ud800-\udfff`;

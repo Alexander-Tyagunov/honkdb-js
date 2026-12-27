@@ -7,7 +7,7 @@ import * as sdk from "../src/index.js";
 import { problemOf } from "../src/json.js";
 import { answer, chanceOf, clientFor, fails, falseServer, WRITE } from "./support.js";
 
-const ROUNDS = Number(process.env.LOBSTER_ROUNDS ?? 20_000);
+const ROUNDS = Number(process.env.HONK_ROUNDS ?? 20_000);
 const write = (client) => client.write(WRITE);
 const query = (client) => client.query("things");
 

@@ -1,11 +1,11 @@
-import { Client, type Change } from "lobsterdb";
+import { Client, type Change } from "honkdb";
 
 interface Product {
   name: string;
   price: string;
 }
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN ?? "");
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN ?? "");
 try {
   const result = await db.query<Product>("products | sort id | take 1 | select name, price");
   for (const { name, price } of result.records()) console.log(name.toUpperCase(), price);

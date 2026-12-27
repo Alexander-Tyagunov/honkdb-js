@@ -155,16 +155,16 @@ test("TLS", async (t) => {
     const plain = await falseServer(t, OK);
     const options = { retries: 0, timeout: 1000 };
     const secure = clientFor(t, plain.url.replace("http:", "https:"), options);
-    await fails(sdk.LobsterError, () => secure.query("things"));
+    await fails(sdk.HonkError, () => secure.query("things"));
     assert.ok(plain.received.length > 0);
     assert.ok(!plain.received.includes(MARKER));
     const server = await falseServer(t, OK, { tls: tlsOf("good") });
     const wrong = clientFor(t, server.url.replace("https:", "http:"), options);
-    await fails(sdk.LobsterError, () => wrong.query("things"));
+    await fails(sdk.HonkError, () => wrong.query("things"));
   });
 
   await t.test("a repeat looks at the clocks after the handshake", async (t) => {
-    const info = answer({ name: "lobsterdb", idempotency: { seconds: 3600 } });
+    const info = answer({ name: "honkdb", idempotency: { seconds: 3600 } });
     const saved = answer({ committed: true, inserted_ids: [], change: 2 });
     const { now } = clocks;
     const { emit } = TLSSocket.prototype;

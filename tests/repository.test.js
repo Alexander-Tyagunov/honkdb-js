@@ -15,7 +15,7 @@ const MADE = [".git", "node_modules"];
 const SECRETS = new RegExp(
   [
     // Not a sample that has only one character, such as the wrong token of the cases.
-    "lob" + "_(?!([0-9a-f])\\1+\\b)[0-9a-f]{16}",
+    "hnk" + "_(?!([0-9a-f])\\1+\\b)[0-9a-f]{16}",
     "BEGIN" + " [A-Z ]*PRIVATE KEY",
     "gh" + "[pousr]_[A-Za-z0-9]{20}",
     "github" + "_pat_\\w{20}",
@@ -48,7 +48,7 @@ function anchorsOf(text) {
 
 test("no secret and no private place", () => {
   const end = "0123456789".repeat(4);
-  for (const secret of ["lob_", "ghp_", "github_pat_", "pypi-", "npm_", "AKIA", "sk-"]) {
+  for (const secret of ["hnk_", "ghp_", "github_pat_", "pypi-", "npm_", "AKIA", "sk-"]) {
     assert.match(secret + end, SECRETS);
   }
   assert.match("-----BEGIN EC " + "PRIVATE KEY", SECRETS);
@@ -93,7 +93,7 @@ test("the form of the files", () => {
 
 test("each link to a file has its target", () => {
   let count = 0;
-  // The links of the copied file are for the folders of LobsterDB.
+  // The links of the copied file are for the folders of HonkDB.
   const own = files.filter((name) => name.endsWith(".md") && !name.startsWith(CONTRACT));
   for (const path of own) {
     for (const [, link] of textOf(path).matchAll(/\]\(([^)\s]+)\)/g)) {
@@ -108,9 +108,9 @@ test("each link to a file has its target", () => {
   assert.ok(count > 5);
 });
 
-test("the contract is the one of LobsterDB", () => {
+test("the contract is the one of HonkDB", () => {
   const [first, ...lines] = textOf(join(CONTRACT, "SOURCE")).trimEnd().split("\n");
-  assert.match(first, /^# LobsterDB commit [0-9a-f]{40,64}$/);
+  assert.match(first, /^# HonkDB commit [0-9a-f]{40,64}$/);
   assert.ok(textOf(join(PACKAGE, "COMPATIBILITY.md")).includes(first.split(" ").at(-1)));
   const wanted = Object.fromEntries(lines.map((line) => line.split("  ").reverse()));
   const found = {};
