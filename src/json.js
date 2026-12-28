@@ -148,6 +148,42 @@ export function plainValue(value) {
   return plain;
 }
 
+const WHOLE = /^-?[0-9]+$/;
+
+/** Is there a whole number that has perhaps lost digits? */
+function hasLongNumber(value) {
+  if (typeof value === "number") return Number.isInteger(value) && !Number.isSafeInteger(value);
+  return value !== null && typeof value === "object" && Object.values(value).some(hasLongNumber);
+}
+
+/** As `plainValue`, for a copy of `readSources`. A long whole number is a `bigint`. */
+function exactValue(value) {
+  if (JSON.isRawJSON(value)) {
+    const read = JSON.parse(value.rawJSON);
+    return hasLongNumber(read) && WHOLE.test(value.rawJSON) ? BigInt(value.rawJSON) : read;
+  }
+  if (Array.isArray(value)) return value.map(exactValue);
+  const plain = Object.create(null);
+  for (const name of Object.keys(value)) plain[name] = exactValue(value[name]);
+  return plain;
+}
+
+/**
+ * As `plainValue`, for a value of an answer with JSON numbers. A whole number that a `number`
+ * would change is a `bigint` with all digits. `sources` gives the same value of `readSources`,
+ * and runs only for such a number, because it reads the complete answer again.
+ */
+export function plainWithNumbers(value, sources) {
+  return hasLongNumber(value) ? exactValue(sources()) : plainValue(value);
+}
+
+/** Is it a plain object? Another one, such as a Map, would look like an object without members. */
+export function isPlain(value) {
+  if (value === null || typeof value !== "object") return false;
+  const parent = Object.getPrototypeOf(value);
+  return parent === null || Object.getPrototypeOf(parent) === null;
+}
+
 /**
  * Returns a copy with only values that JSON has, or throws. `nullable` finds a member of a
  * change. There, `undefined` becomes `null`, so that a later check can name the change.

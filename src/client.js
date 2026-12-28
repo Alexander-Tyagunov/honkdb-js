@@ -214,9 +214,13 @@ export class Client {
     return this.#start("info", options, [], requests.info);
   }
 
+  content(ask, members, options) {
+    return this.#start("content", options, [], () => requests.content(ask, members));
+  }
+
   remember(topic, text, options) {
     const names = ["also", "about", "space", "source", "pinned", "until", "links"];
-    names.push("vector", "replaces");
+    names.push("record", "cites", "vector", "replaces");
     // `undefined` is here a value that got lost, and not an option that the caller left out.
     const given = names.filter((name) => name in Object(options));
     return this.#start("remember", options, [...names, "reason"], (more) =>
@@ -226,7 +230,7 @@ export class Client {
 
   recall(options) {
     const names = ["text", "topic", "about", "space", "pinned", "fromOthers", "limit", "maxBytes"];
-    names.push("vector");
+    names.push("vector", "record", "ids", "steps");
     // `undefined` is here a value that got lost, and not a filter that the caller left out.
     const given = names.filter((name) => name in Object(options));
     return this.#start("recall", options, names, (more) => requests.recall(more, given));

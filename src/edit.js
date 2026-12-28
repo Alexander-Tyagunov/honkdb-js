@@ -11,7 +11,7 @@ import {
   RequestError,
   RequestTimeout,
 } from "./errors.js";
-import { copyOf } from "./json.js";
+import { copyOf, isPlain } from "./json.js";
 import * as requests from "./requests.js";
 import { checkSignal, checkTime } from "./settings.js";
 import { follow, sleep } from "./wait.js";
@@ -41,13 +41,6 @@ function refuse(detail) {
 
 function tooLate() {
   return new RequestTimeout(null, { operation: "edit", detail: "nothing was saved" });
-}
-
-/** Is it a plain object? Another one, such as a Map, would look like an object without fields. */
-function isPlain(value) {
-  if (value === null || typeof value !== "object") return false;
-  const parent = Object.getPrototypeOf(value);
-  return parent === null || Object.getPrototypeOf(parent) === null;
 }
 
 /** The steps of one call. The client sends the requests. */

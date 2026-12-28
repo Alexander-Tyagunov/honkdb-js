@@ -59,10 +59,20 @@ const BODIES = {
         about: "x",
         pinned: true,
         links: ["2"],
+        record: "3",
+        cites: ["x/1"],
       },
     ],
     more: 0,
     from_others: 0,
+    steps: [
+      { record: "x/1", by: "start" },
+      { note: "1", by: "about", from: 0, score: 0.5 },
+    ],
+  },
+  content: {
+    pages: [{ document: 1, blocks: [{ id: 1, settings: { a: [1.5] } }] }],
+    next: { after: "x" },
   },
   tryPattern: {
     parts: [{ start: 0, end: 1, level: 0, text: "x" }],
@@ -127,6 +137,7 @@ const CALLS = {
   remember: (client) => client.remember("a", "b"),
   forget: (client) => client.forget(1, 1),
   recall: (client) => client.recall(),
+  content: (client) => client.content("pages"),
   tryPattern: (client) =>
     client.tryPattern("a", { values: ["b"], collection: "c", field: "d" }),
 };

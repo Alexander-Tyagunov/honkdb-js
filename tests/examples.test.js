@@ -39,7 +39,10 @@ const ROLES = {
   "files.js": "write",
   "load.js": "write",
   "memory-links.js": "write",
+  "memory-record.js": "write",
   "memory.js": "write",
+  "pages.js": "read",
+  "publish.js": "admin",
   "query.js": "read",
   "rename-field.js": "write",
   "replace-file.js": "write",
@@ -130,7 +133,7 @@ test("the answers are those of the guide", async (t) => {
   const start = (name, role = ROLES[name], more = []) =>
     runExample(folder, name, server.url, { HONK_TOKEN: tokens[role] }, more);
   const reads = Object.keys(ROLES).filter(
-    (name) => ROLES[name] === "read" && name !== "connection.js",
+    (name) => ROLES[name] === "read" && !["connection.js", "pages.js"].includes(name),
   );
   for (const name of [...reads, "typed.ts", "edit.js", "write.js", "add-fields.js", "load.js"]) {
     const { output, stderr } = await start(name);
@@ -207,7 +210,7 @@ test("the memory for agents", async (t) => {
   await client.write([{ op: "create_memory" }]);
   const other = new Client(server.url, token);
   t.after(() => other.close());
-  for (const name of ["memory.js", "memory-links.js"]) {
+  for (const name of ["memory.js", "memory-links.js", "memory-record.js"]) {
     const { output, stderr } = await run(name);
     assert.equal(output, answerIn(GUIDE, name), stderr);
   }
@@ -218,6 +221,36 @@ test("the memory for agents", async (t) => {
   assert.equal(second.code, 1);
   const silent = await falseServer(t, () => null);
   assert.match((await run("memory.js", silent.url)).stderr, /read the topic with recall first/);
+});
+
+test("the content of a website", async (t) => {
+  const server = await realServer(t);
+  const folder = projectFor(t);
+  const reader = await server.addToken("reader", "read");
+  const run = (name, token = reader) => runExample(folder, name, server.url, { HONK_TOKEN: token });
+  const client = new Client(server.url, server.token);
+  t.after(() => client.close());
+  const slots = [{ name: "main" }];
+  const settings = [{ name: "title", type: "text" }];
+  const page = { document: true, slots, settings, template: [{ slot: "main" }] };
+  const first = { type: "page", settings: { title: "A page" } };
+  page.head = { title: "title", lang: "en" };
+  await client.write([
+    { op: "create_content" },
+    { op: "set_type", name: "page", definition: page },
+    { op: "add_document", path: "index", block: first },
+    { op: "add_document", path: "about", block: first },
+  ]);
+  const publish = { op: "publish", documents: [1, 2], expected: null };
+  assert.match((await run("pages.js")).stderr, /record_not_found/);
+  const [{ sha256 }] = (await client.dryRun([publish])).content;
+  await client.write([{ ...publish, sha256 }]);
+  const { output, stderr } = await run("pages.js");
+  assert.equal(output, answerIn(GUIDE, "pages.js"), stderr);
+  const block = (await client.content("draft", { document: 1 })).answer.blocks[0].id;
+  await client.write([{ op: "set_block", block, seen: 1, settings: { title: "Home" } }]);
+  const published = await run("publish.js", server.token);
+  assert.equal(published.output, answerIn(GUIDE, "publish.js"), published.stderr);
 });
 
 test("a write without an answer", async (t) => {

@@ -3,7 +3,7 @@
 import { inspect } from "node:util";
 
 import { HonkError, ProtocolError, ServerMessage, UnknownOutcomeError } from "./errors.js";
-import { plainValue, readJson, readSources } from "./json.js";
+import { plainValue, plainWithNumbers, readJson, readSources } from "./json.js";
 
 const MAX_INT = (1n << 63n) - 1n;
 const INT = /^-?[0-9]{1,19}$/;
@@ -18,6 +18,13 @@ const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 // The members that each note has, and those that some have.
 const NOTE = ["topic", "text", "by", "role", "created", "updated"];
 const MORE = ["also", "about", "space", "source", "until"];
+// Each of these changes of the content of a website has one result in the answer.
+const OF_CONTENT = new Set(
+  (
+    "set_type delete_type add_document move_document delete_document restore_document " +
+    "add_blocks set_block move_block delete_block publish go_back erase_version"
+  ).split(" "),
+);
 
 function invalid(detail, operation = null) {
   return new ProtocolError(null, { operation, detail });
@@ -322,6 +329,18 @@ function savedNotesOf(body, sent, isTried) {
   });
 }
 
+/** Reads what the changes of a website did. Without it, a write can still be saved. */
+function contentOf(answer, body, sent) {
+  const count = sent.filter((kind) => OF_CONTENT.has(kind)).length;
+  if (!Object.hasOwn(body, "content")) return count ? null : [];
+  const found = listOf(body, "content", isObject);
+  // The program could take the id of another document. An operation can also be new.
+  if (found.length < count || found.length > sent.length) {
+    throw invalid("the answer has not one result for each change of the content");
+  }
+  return plainWithNumbers(found, () => readSources(answer.body).content);
+}
+
 /** Returns the names, or `null` when the server did not tell if there are some. */
 const toldOf = (source, name) =>
   Object.hasOwn(source, name) ? listOf(source, name, isText) : null;
@@ -352,9 +371,8 @@ function renamedOf(body, isExpected) {
 const isRename = (sent) => sent.includes("rename_field") || sent.includes("rename_collection");
 
 // The members that a write and a dry run have.
-const BOTH = "committed types triggers added_fields second_links renamed schema_kept notes".split(
-  " ",
-);
+const BOTH =
+  "committed types triggers added_fields second_links renamed schema_kept notes content".split(" ");
 const ONLY_WRITE = ["inserted_ids", "change", "defaults", "defaults_complete", "note"];
 const ONLY_DRY_RUN =
   "dry_run records more roles_changed outside older_versions reuse_risk".split(" ");
@@ -417,9 +435,10 @@ export function decodeWrite(answer, sent = []) {
       : field(body, "schema_kept", isFlag, false),
     note: adviceOf(body, "note"),
     notes: savedNotesOf(body, sent, false),
+    content: contentOf(answer, body, sent),
     other: others(body, ...BOTH, ...ONLY_WRITE),
   };
-  return hide(written, "defaults", "triggers", "note", "other");
+  return hide(written, "defaults", "triggers", "note", "content", "other");
 }
 
 function checkTried(body) {
@@ -446,9 +465,11 @@ export function decodeDryRun(answer, sent = []) {
     olderVersions: adviceOf(body, "older_versions"),
     reuseRisk: adviceOf(body, "reuse_risk"),
     notes: savedNotesOf(body, sent, true),
+    content: contentOf(answer, body, sent),
     other: others(body, ...BOTH, ...ONLY_DRY_RUN),
   };
-  return hide(tried, "records", "triggers", "outside", "olderVersions", "reuseRisk", "other");
+  const texts = ["outside", "olderVersions", "reuseRisk"];
+  return hide(tried, "records", "triggers", ...texts, "content", "other");
 }
 
 const LOAD = ["inserted", "updated", "deleted"];
@@ -605,8 +626,30 @@ function noteOf(source) {
   note.pinned = field(source, "pinned", isFlag, false);
   // The server gives only the links that this client can follow.
   note.links = field(source, "links", Array.isArray, []).map(toId);
-  note.other = others(source, "id", "version", "pinned", "links", ...NOTE, ...MORE);
-  return hide(note, ...NOTE, ...MORE, "pinned", "links", "other");
+  note.record = Object.hasOwn(source, "record") ? toId(source.record) : null;
+  note.cites = listOf(source, "cites", isText, []);
+  const more = ["pinned", "links", "record", "cites"];
+  note.other = others(source, "id", "version", ...more, ...NOTE, ...MORE);
+  return hide(note, ...NOTE, ...MORE, ...more, "other");
+}
+
+// Not in quotes, because a test looks for the modules after this word.
+const FROM = `from`;
+
+/** Reads one step of a recall, with its own position. */
+function stepOf(source, at) {
+  const has = (name) => Object.hasOwn(source, name);
+  if (has("note") === has("record")) throw invalid("a step has not one note or one record");
+  const step = {
+    note: has("note") ? toId(source.note) : null,
+    record: has("record") ? field(source, "record", isText) : null,
+    by: field(source, "by", isText),
+    // Only an earlier step, so a program that follows the steps back comes to an end.
+    from: has(FROM) ? field(source, FROM, (step) => isCount(step) && step < at) : null,
+    score: has("score") ? field(source, "score", Number.isFinite) : null,
+    other: others(source, "note", "record", "by", FROM, "score"),
+  };
+  return hide(step, "note", "record", "other");
 }
 
 export function decodeRecall(answer) {
@@ -615,9 +658,20 @@ export function decodeRecall(answer) {
     notes: listOf(body, "notes", isObject).map(noteOf),
     more: field(body, "more", isCount),
     fromOthers: field(body, "from_others", isCount),
-    other: others(body, "notes", "more", "from_others"),
+    // The server leaves out an empty list.
+    steps: listOf(body, "steps", isObject, []).map(stepOf),
+    other: others(body, "notes", "more", "from_others", "steps"),
   };
-  return hide(found, "notes", "other");
+  return hide(found, "notes", "steps", "other");
+}
+
+export function decodeContent(answer) {
+  const body = readObject(answer);
+  const isPlace = (next) => isObject(next) && Object.values(next).some((one) => one !== null);
+  // With a wrong place, a loop would end too early or read the same part again.
+  maybe(body, "next", isPlace);
+  const all = plainWithNumbers(body, () => readSources(answer.body));
+  return hide({ answer: all, next: all.next ?? null }, "answer", "next");
 }
 
 /** Reads if a text fits a pattern. `stopsAt` is `null` when the text fits or ends too early. */

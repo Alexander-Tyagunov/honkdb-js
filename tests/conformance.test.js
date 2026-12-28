@@ -149,7 +149,7 @@ function actionOf(source) {
   }
   if (path === "/v1/recall") {
     const { from_others: fromOthers, max_bytes: maxBytes, vector, ...more } = json;
-    only(more, "text", "topic", "about", "space", "pinned", "limit");
+    only(more, ..."text topic about space pinned limit record ids steps".split(" "));
     if (Object.values(json).includes(null)) throw new Left("a null that the client never sends");
     if (fromOthers !== undefined) more.fromOthers = fromOthers;
     if (maxBytes !== undefined) more.maxBytes = maxBytes;
@@ -309,24 +309,29 @@ function ofPattern({ parts, values, column, other }) {
   return body;
 }
 
-function ofRecall({ notes, fromOthers, ...more }) {
-  const written = notes.map(({ id, links, pinned, ...note }) => {
+function ofRecall({ notes, fromOthers, steps, ...more }) {
+  const written = notes.map(({ id, links, pinned, record, cites, ...note }) => {
     const body = { ...withOthers(note), id: textOf(id, "int") };
+    if (record !== null) body.record = textOf(record, "int");
+    if (cites.length) body.cites = cites;
     if (pinned) body.pinned = true;
     if (links.length) body.links = links.map((link) => textOf(link, "int"));
     return body;
   });
-  return { ...withOthers(more), from_others: fromOthers, notes: written };
+  const body = { ...withOthers(more), from_others: fromOthers, notes: written };
+  const way = steps.map(({ note, ...step }) => withOthers({ ...step, note: textOf(note, "int") }));
+  return way.length ? { ...body, steps: way } : body;
 }
 
 /** The client has an empty list, or null after a repeated answer, for a missing member. */
-function ofAdded({ addedFields, secondLinks, notes }) {
+function ofAdded({ addedFields, secondLinks, notes, content }) {
   const added = (addedFields ?? []).map(({ visibleToRoles, writableByRoles, ...more }) =>
     withOthers({ ...more, visible_to_roles: visibleToRoles, writable_by_roles: writableByRoles }),
   );
   const body = {};
   if (added.length) body.added_fields = added;
   if (secondLinks?.length) body.second_links = secondLinks.map(withOthers);
+  if (content?.length) body.content = content;
   if (notes?.length) {
     body.notes = notes.map(({ id, ...note }) => ({ ...withOthers(note), id: textOf(id, "int") }));
   }
