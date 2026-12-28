@@ -558,5 +558,6 @@ test("the client has each part of the list", () => {
   // The list can be older than this client, so it says "later" for the newest calls.
   assert.deepEqual(wanted.filter((name) => !has.includes(name)), []);
   assert.deepEqual(has.filter((name) => !wanted.includes(name) && !later.includes(name)), []);
-  assert.deepEqual(later.filter((name) => !has.includes(name)), []);
+  // The client has no call for the content of a website yet.
+  assert.deepEqual(later.filter((name) => !has.includes(name)), ["/v1/content"]);
 });

@@ -1,6 +1,7 @@
 // Real and false servers on this computer for the tests, with databases and tokens that go away.
 
 import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, sign as signWith } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -24,14 +25,64 @@ export function folderFor(t) {
   return folder;
 }
 
-/** Starts `honk serve` with an empty database, or with the shop when `content` is "demo". */
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+/** Sends a request without the client, and gives the status and the body of the answer. */
+async function post(url, path, body, headers = {}) {
+  const type = body === undefined ? {} : { "Content-Type": "application/json" };
+  const all = { ...type, ...headers };
+  const answer = await fetch(url + path, { method: "POST", body, headers: all });
+  return { status: answer.status, body: await answer.json() };
+}
+
+/** A person who joins with a one-time password. The client cannot do this or sign. */
+async function joinAs(url, password) {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const token = `hnk_${randomBytes(32).toString("hex")}`;
+  // The key is the last part of its usual form.
+  const confirmKey = publicKey.export({ type: "spki", format: "der" }).subarray(-32);
+  const body = JSON.stringify({
+    password,
+    computer: "test",
+    key_sha256: sha256(token),
+    confirm_key: confirmKey.toString("hex"),
+  });
+  assert.equal((await post(url, "/v1/join", body)).status, 200);
+  const headers = { Authorization: `Bearer ${token}` };
+  /** Sends a request with the signature that docs/api/README.md of HonkDB describes. */
+  const send = async (path, content) => {
+    const text = JSON.stringify(content);
+    const { instance, value } = (await post(url, "/v1/sign", undefined, headers)).body;
+    const lines = ["honk-signature-1", instance, value, `POST ${path}`, sha256(text), ""];
+    const signature = signWith(null, Buffer.from(lines.join("\n")), privateKey).toString("hex");
+    return post(url, path, text, { ...headers, "Honk-Signature": `${value}.${signature}` });
+  };
+  return { token, send };
+}
+
+/**
+ * Starts `honk serve` with an empty database, or with the shop when `content` is "demo". The owner
+ * of the file makes the `changes` before the start.
+ */
 export async function realServer(t, options = {}) {
-  const { tls, listen = "127.0.0.1:0", flags = [], content = "new" } = options;
+  const { tls, listen = "127.0.0.1:0", flags = [], content = "new", changes } = options;
   const folder = folderFor(t);
   const db = join(folder, "shop.honk");
   await outputOf("honk", [content, db]);
+  if (changes) {
+    const file = join(folder, "changes.json");
+    writeFileSync(file, JSON.stringify({ changes }));
+    await outputOf("honk", ["schema", "apply", db, "--file", file]);
+  }
+  /** Gives the token of an app, or the one-time password of a person. */
+  const addUser = (name, role, knowledge, ...more) => {
+    const parts = ["--role", role, "--knowledge", knowledge, "--days", "1", ...more];
+    return outputOf("honk", ["user", "add", db, name, ...parts]);
+  };
+  // An app can also use the notes of agents, as far as its role permits it.
   const addToken = (name, role) =>
-    outputOf("honk", ["token", "add", db, name, "--role", role, "--days", "1"]);
+    addUser(name, role, { read: "use", write: "add" }[role] ?? "none");
+  const removeUser = (name) => outputOf("honk", ["user", "remove", db, name]);
   const token = await addToken("admin", "admin");
   const more = tls ? ["--tls-cert", join(tls, "cert.pem"), "--tls-key", join(tls, "key.pem")] : [];
   let child;
@@ -61,7 +112,17 @@ export async function realServer(t, options = {}) {
     await stop("SIGKILL");
     await serve(`127.0.0.1:${port}`);
   };
-  return { url, port, token, folder, addToken, restart };
+  const addPerson = async (name, role, knowledge, ...more) =>
+    joinAs(url, await addUser(name, role, knowledge, "--person", ...more));
+  let owner;
+  /** Writes with the signature of a person, which a change of a role needs. */
+  const writeSigned = async (list) => {
+    owner ??= await addPerson("owner", "admin", "none");
+    const { status, body } = await owner.send("/v1/write", { changes: list });
+    assert.equal(status, 200, JSON.stringify(body));
+  };
+  const users = { addUser, addToken, addPerson, removeUser, writeSigned };
+  return { url, port, token, folder, restart, ...users };
 }
 
 /** Adds the header to the first answer in the bytes that is not an early one. */
