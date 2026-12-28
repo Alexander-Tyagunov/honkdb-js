@@ -516,6 +516,7 @@ test("only the reads of the contract are sent again", () => {
     remember: requests.remember("a", "b", {}, []),
     forget: requests.forget(1, 1, {}),
     recall: requests.recall({}, []),
+    content: requests.content("pages"),
     tryPattern: requests.tryPattern("a", {}, false),
     schema: requests.schema(),
     export: requests.exportRows("things", undefined, {}),
@@ -544,7 +545,7 @@ test("the client has each part of the list", () => {
   // The operations of `write` with a type of their own, and the address of each call.
   const operations = ["insert", "update", "delete"];
   const calls = { remember: "remember", forget: "forget", health: "/healthz", ready: "/readyz" };
-  const names = "info describe query write history backup recall schema export load";
+  const names = "info describe query write history backup recall schema export load content";
   for (const name of names.split(" ")) {
     calls[name] = `/v1/${name}`;
   }
@@ -558,6 +559,5 @@ test("the client has each part of the list", () => {
   // The list can be older than this client, so it says "later" for the newest calls.
   assert.deepEqual(wanted.filter((name) => !has.includes(name)), []);
   assert.deepEqual(has.filter((name) => !wanted.includes(name) && !later.includes(name)), []);
-  // The client has no call for the content of a website yet.
-  assert.deepEqual(later.filter((name) => !has.includes(name)), ["/v1/content"]);
+  assert.deepEqual(later.filter((name) => !has.includes(name)), []);
 });

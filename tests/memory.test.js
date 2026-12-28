@@ -46,7 +46,8 @@ test("the requests of the memory", async (t) => {
   const client = clientFor(t, server);
   await client.remember("delivery", "x");
   const vector = { model: "m", values: [1, -0.5] };
-  const more = { ...MORE, pinned: false, replaces: 3, links: [12, 13] };
+  const more = { ...MORE, pinned: false, replaces: 3, links: [12, 13], record: 7 };
+  more.cites = ["orders/17"];
   const numbers = new sdk.Vector("m", new Float32Array(vector.values));
   const options = { ...more, vector: numbers, reason: "why", timeout: undefined };
   await client.remember("delivery", "x", options);
@@ -70,9 +71,10 @@ test("the requests of recall", async (t) => {
   await client.recall();
   const vector = new sdk.Vector("m", [1, -0.5]);
   const most = { limit: 5000, maxBytes: 2 ** 40 };
-  await client.recall({ ...filters, vector, fromOthers: true, ...most });
+  const start = { record: 7, ids: [1, 2], steps: true };
+  await client.recall({ ...filters, vector, fromOthers: true, ...most, ...start });
   // The server cuts the limits, and not the client.
-  const all = { ...filters, from_others: true, limit: 5000, max_bytes: 2 ** 40 };
+  const all = { ...filters, from_others: true, limit: 5000, max_bytes: 2 ** 40, ...start };
   all.vector = { model: "m", values: [1, -0.5] };
   assert.deepEqual(server.requests.map(bodyOf), [{}, all]);
   assert.ok(server.requests.every((request) => request.startsWith("POST /v1/recall ")));
@@ -257,7 +259,8 @@ test("a wrong version is not sent", async (t) => {
 test("an option of a note that got lost is not sent", async (t) => {
   const server = await falseServer(t, answer(SAVED));
   const client = clientFor(t, server);
-  for (const name of [...Object.keys(MORE), "pinned", "replaces", "links", "vector"]) {
+  const names = [...Object.keys(MORE), "pinned", "replaces", "links", "vector", "record", "cites"];
+  for (const name of names) {
     for (const value of [null, undefined]) {
       const lost = { [name]: value };
       const error = await fails(sdk.ConfigError, () => client.remember("a", "b", lost));
@@ -300,6 +303,80 @@ test("wrong links are not sent", async (t) => {
   await client.remember("delivery", "x", { links: [2n ** 63n - 1n] });
   assert.deepEqual(bodyOf(server.requests[0]).changes, [{ ...REMEMBER, links: [] }]);
   assert.match(server.requests[1], /"links":\[9223372036854775807\]/);
+});
+
+test("a wrong record of a note is not sent", async (t) => {
+  const server = await falseServer(t, (request) =>
+    answer(request.includes("/recall ") ? FOUND : { ...SAVED, notes: [KEPT] }),
+  );
+  const client = clientFor(t, server);
+  const wrong = [0, "0", -1, "01", true, 1.5, 2 ** 53, 2n ** 63n, 0n, [1], "orders/17", {}];
+  for (const record of wrong) {
+    await fails(sdk.ConfigError, () => client.remember("a", "b", { about: "c", record }));
+    await fails(sdk.ConfigError, () => client.recall({ about: "c", record }));
+    for (const call of ["write", "dryRun"]) {
+      await fails(sdk.ConfigError, () => client[call]([{ ...REMEMBER, about: "c", record }]));
+    }
+  }
+  for (const cites of ["orders/17", new Set(["a/1"]), {}, [1], [null], [""], [" "], Array(1)]) {
+    await fails(sdk.ConfigError, () => client.remember("a", "b", { cites }));
+    await fails(sdk.ConfigError, () => client.write([{ ...REMEMBER, cites }]));
+  }
+  for (const ids of [[], 1, "1", new Set([1]), [0], [null], ["01"], [1.5], [2n ** 63n], Array(1)]) {
+    await fails(sdk.ConfigError, () => client.recall({ ids }));
+  }
+  assert.equal(server.requests.length, 0);
+  const id = 2n ** 63n - 1n;
+  await client.remember("a", "b", { about: "c", record: id, cites: [] });
+  await client.recall({ about: "c", record: id, ids: [id] });
+  assert.match(server.requests[0], /"record":9223372036854775807,"cites":\[\]/);
+  assert.match(server.requests[1], /"record":9223372036854775807,"ids":\[9223372036854775807\]/);
+});
+
+test("the steps of a recall", async (t) => {
+  const steps = [
+    { record: "orders/17", by: "start" },
+    { record: "customers/3", by: "data", from: 0 },
+    { note: "9007199254740993", by: "words", from: 1, score: 4.21 },
+    { note: "5", by: "a later way", score: 0, new: MARKER },
+  ];
+  let body = { ...FOUND, steps };
+  const client = clientFor(t, await falseServer(t, () => answer(body)));
+  const found = await client.recall({ steps: true });
+  const shorter = found.steps.map(({ note, record, by, from, score }) => [
+    ...[note ?? record, by, from, score],
+  ]);
+  assert.deepEqual(shorter, [
+    ["orders/17", "start", null, null],
+    ["customers/3", "data", 0, null],
+    [9007199254740993n, "words", 1, 4.21],
+    [5, "a later way", null, 0],
+  ]);
+  assert.equal(found.steps[3].other.new, MARKER);
+  assert.ok(!inspect(found.steps, { depth: 9 }).includes(MARKER));
+  // The server leaves out an empty list.
+  body = FOUND;
+  assert.deepEqual((await client.recall({ steps: true })).steps, []);
+  const start = steps[0];
+  for (const wrong of [
+    null,
+    { by: "start" },
+    { ...start, note: "1" },
+    { record: 1, by: "start" },
+    { note: 1, by: "words" },
+    { note: "0", by: "words" },
+    { ...start, by: null },
+    without(start, "by"),
+    // A program follows the steps back, so this must come to an end.
+    { ...start, from: 1 },
+    { ...start, from: 2 },
+    { ...start, from: -1 },
+    { ...start, from: null },
+    { ...start, score: "1" },
+  ]) {
+    body = { ...FOUND, steps: [start, wrong] };
+    await fails(sdk.ProtocolError, () => client.recall({ steps: true }));
+  }
 });
 
 test("wrong vectors are not sent", async (t) => {
@@ -420,7 +497,7 @@ test("a filter that got lost is not sent", async (t) => {
   const server = await falseServer(t, () => null);
   const client = clientFor(t, server);
   const names = ["text", "topic", "about", "space", "pinned", "fromOthers", "limit", "maxBytes"];
-  names.push("vector");
+  names.push("vector", "record", "ids", "steps");
   for (const name of names) {
     for (const value of [null, undefined]) {
       const error = await fails(sdk.ConfigError, () => client.recall({ [name]: value }));
@@ -433,12 +510,16 @@ test("a filter that got lost is not sent", async (t) => {
 test("a note of recall", async (t) => {
   const full = { ...NOTE, ...MORE, pinned: true, new: { deep: [MARKER] } };
   full.links = ["7", "9007199254740993"];
+  full.record = "9007199254740993";
+  full.cites = ["orders/17", "orders/18"];
   const body = { notes: [NOTE, full], more: 4, from_others: 2, new: MARKER };
   const found = await clientFor(t, await falseServer(t, answer(body))).recall({ text: "x" });
   const [short, long] = found.notes;
   assert.deepEqual([found.more, found.fromOthers, found.other.new], [4, 2, MARKER]);
   assert.deepEqual([short.id, short.version, short.pinned, long.pinned], [12, 3, false, true]);
   assert.deepEqual([short.links, long.links], [[], [7, 9007199254740993n]]);
+  assert.deepEqual([short.record, long.record], [null, 9007199254740993n]);
+  assert.deepEqual([short.cites, long.cites], [[], ["orders/17", "orders/18"]]);
   for (const name of ["topic", "text", "by", "role", "created", "updated"]) {
     assert.equal(short[name], NOTE[name]);
   }
@@ -471,6 +552,8 @@ test("a note without its writer is not valid", async (t) => {
   for (const id of ["0", 12, "012"]) wrong.push({ ...NOTE, id });
   for (const links of [null, "7", {}, [7], ["0"], ["7", null]]) wrong.push({ ...NOTE, links });
   for (const version of [0, -1, "3"]) wrong.push({ ...NOTE, version });
+  for (const record of [null, "0", 7, "07", "orders/7"]) wrong.push({ ...NOTE, record });
+  for (const cites of [null, "a/1", [1], {}]) wrong.push({ ...NOTE, cites });
   const bodies = wrong.map((note) => ({ ...FOUND, notes: [NOTE, note] }));
   for (const name of Object.keys(FOUND)) bodies.push(without(FOUND, name));
   for (const notes of [null, {}, [null], ["x"]]) bodies.push({ ...FOUND, notes });
@@ -587,5 +670,26 @@ test("links and vectors on a real server", async (t) => {
   }
   await client.remember("large", "x", vector("m", Array(4096).fill(0.123456789)));
   const lost = () => client.remember("a", "b", { links: [999] });
+  await fails(sdk.RequestError, lost, "record_not_found");
+});
+
+test("notes about one record on a real server", async (t) => {
+  const client = await memoryFor(t);
+  // In the demo, each order has a link to its customer.
+  const { rows } = await client.query("orders | sort id | take 1 | select id, customer");
+  const [[order, customer]] = rows;
+  const cites = [`orders/${order}`];
+  const options = { about: "customers", record: customer };
+  const habit = await client.remember("habit", "Pays late.", { ...options, cites });
+  const general = await client.remember("habit", "Most pay on time.", { about: "customers" });
+  assert.notEqual(habit.id, general.id);
+  const { notes, steps } = await client.recall({ about: "orders", record: order, steps: true });
+  assert.deepEqual([notes[0].id, notes[0].record, notes[0].cites], [habit.id, customer, cites]);
+  const way = [steps[2].note, steps[2].from, steps[1].record, steps[1].from, steps[0].record];
+  assert.deepEqual(way, [habit.id, 1, `customers/${customer}`, 0, cites[0]]);
+  const one = await client.recall({ ids: [general.id, 999] });
+  assert.deepEqual([one.notes.map(({ id }) => id), one.steps], [[general.id], []]);
+  await fails(sdk.RequestError, () => client.recall({ record: order }), "invalid_value");
+  const lost = () => client.remember("a", "b", { cites: ["orders/999999"] });
   await fails(sdk.RequestError, lost, "record_not_found");
 });

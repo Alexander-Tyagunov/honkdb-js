@@ -36,6 +36,15 @@ export interface OtherMembers {
   readonly [name: string]: Json;
 }
 
+/** A JSON value of the content of a website. A long whole number is a `bigint` with all digits. */
+export type ContentValue =
+  | string
+  | Int
+  | boolean
+  | null
+  | readonly ContentValue[]
+  | { readonly [name: string]: ContentValue };
+
 /** A whole number of 64 bits. It is a `bigint` when a `number` would lose digits. */
 export type Int = number | bigint;
 
@@ -206,12 +215,16 @@ export interface RememberChange {
   readonly text: string;
   readonly also?: string;
   readonly about?: string;
+  /** The id of a record of the collection in `about`. The note is then about this record. */
+  readonly record?: Int | string;
   readonly space?: string;
   readonly source?: string;
   readonly pinned?: boolean;
   readonly until?: string | Date;
   /** The ids of other notes that belong to this one. */
   readonly links?: readonly (Int | string)[];
+  /** The records that show why the note is true, such as `"orders/17"`. At most 8. */
+  readonly cites?: readonly string[];
   /** The members of a {@link Vector}, as a plain object. */
   readonly vector?: { readonly model: string; readonly values: readonly number[] };
   /** The version of the note that this one replaces. */
@@ -224,6 +237,30 @@ export interface ForgetChange {
   readonly id: Int | string;
   /** The version that `recall` gave. So it never deletes a newer text. */
   readonly version: Int;
+}
+
+/**
+ * An operation on the content of a website. The server checks its members, and the guide of HonkDB
+ * for website content describes them. Use {@link Client.dryRun} before `publish`, because a publish
+ * needs the `sha256` of this answer.
+ */
+export interface ContentChange {
+  readonly op:
+    | "create_content"
+    | "set_type"
+    | "delete_type"
+    | "add_document"
+    | "move_document"
+    | "delete_document"
+    | "restore_document"
+    | "add_blocks"
+    | "set_block"
+    | "move_block"
+    | "delete_block"
+    | "publish"
+    | "go_back"
+    | "erase_version";
+  readonly [name: string]: InputValue;
 }
 
 /** Makes the memory for agents. It needs a token with the role `admin`. */
@@ -265,6 +302,7 @@ export type Change =
   | RenameCollectionChange
   | RememberChange
   | ForgetChange
+  | ContentChange
   | CreateMemoryChange
   | SchemaChange;
 
@@ -349,6 +387,8 @@ export interface WriteOptions extends CallOptions {
 export interface RememberOptions extends WriteOptions {
   readonly also?: string;
   readonly about?: string;
+  /** The id of a record of the collection in `about`. The note is then about this record. */
+  readonly record?: Int;
   /** A name that sorts notes. It protects nothing. */
   readonly space?: string;
   readonly source?: string;
@@ -356,6 +396,8 @@ export interface RememberOptions extends WriteOptions {
   readonly until?: string | Date;
   /** The ids of other notes that belong to this one. */
   readonly links?: readonly Int[];
+  /** The records that show why the note is true, such as `"orders/17"`. At most 8. */
+  readonly cites?: readonly string[];
   readonly vector?: Vector;
   /** The version of the note that this one replaces. */
   readonly replaces?: Int;
@@ -371,6 +413,15 @@ export interface RecallOptions extends CallOptions {
   readonly vector?: Vector;
   readonly topic?: string;
   readonly about?: string;
+  /**
+   * The id of a record of the collection in `about`. The recall starts there: with the notes of
+   * this record, of the records that it links to, of its collection and of the database.
+   */
+  readonly record?: Int;
+  /** Only these notes, at most 50. An id that the client cannot get is no error. */
+  readonly ids?: readonly Int[];
+  /** With `true`, `steps` of the answer tells how the recall found each note. */
+  readonly steps?: boolean;
   /**
    * With it, you get the notes of this space and those without one. Without it, you get only notes
    * without a space.
@@ -568,8 +619,12 @@ export interface Note {
   readonly source: string | null;
   readonly until: string | null;
   readonly pinned: boolean;
+  /** The id of the record of `about`, or `null` for a note about no single record. */
+  readonly record: Int | null;
   /** The ids of the linked notes that this client can get. */
   readonly links: Int[];
+  /** The records that the writer named as a proof and that this client can read. */
+  readonly cites: string[];
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -765,6 +820,52 @@ export interface PatternResult {
   readonly other: OtherMembers;
 }
 
+/** One step of a recall: how it came to a note or to a record. One of the two is not `null`. */
+export interface RecallStep {
+  /** The id of a note. The note can be missing in `notes`, for example when it had no room. */
+  readonly note: Int | null;
+  /** The name of a record, such as `"orders/17"`. */
+  readonly record: string | null;
+  /**
+   * `start` for the record of the question, `data` for a record that it links to, `about` for a
+   * note about a record or a collection, `words` and `meaning` for the question, and `link` for a
+   * link of a note. A later server can have more.
+   */
+  readonly by: string;
+  /** The position of the step before this one, or `null` for a first one. */
+  readonly from: number | null;
+  /** Compare it only with the other scores of the same answer. */
+  readonly score: number | null;
+  /** The members of the answer that this version does not read, as the server wrote them. */
+  readonly other: OtherMembers;
+}
+
+/** The questions that HonkDB knows. A later server can have more. */
+export type ContentAsk =
+  | "documents"
+  | "outline"
+  | "block"
+  | "draft"
+  | "drafts"
+  | "preview"
+  | "find"
+  | "changes"
+  | "types"
+  | "versions"
+  | "version"
+  | "pages";
+
+/** The answer to a question about the content of a website. It is data that somebody wrote. */
+export interface ContentResult<Answer extends object = { readonly [name: string]: ContentValue }> {
+  /** All members of the answer. Nothing checks at run time that they fit your type. */
+  readonly answer: Answer;
+  /**
+   * `null` for a complete answer. With another value, there is more: ask again with the same
+   * members and these ones.
+   */
+  readonly next: { readonly [name: string]: ContentValue } | null;
+}
+
 /** The notes that fit. */
 export interface RecallResult {
   readonly notes: Note[];
@@ -775,6 +876,8 @@ export interface RecallResult {
    * A token with such a role always gets 0, which does not mean that there is none.
    */
   readonly fromOthers: number;
+  /** The way of the recall. It is empty without `steps: true`. */
+  readonly steps: RecallStep[];
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -828,6 +931,11 @@ export interface WriteResult {
    * notes with `recall` if you need their id.
    */
   readonly notes: SavedNote[] | null;
+  /**
+   * What each change of the content of a website did, in their order: for example the id of a new
+   * document. `create_content` has none. It is `null` in the same case as `notes`.
+   */
+  readonly content: { readonly [name: string]: ContentValue }[] | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -868,6 +976,11 @@ export interface DryRunResult {
   readonly reuseRisk: string | null;
   /** One for each `remember`, or `null` when the server does not tell them. */
   readonly notes: SavedNote<Int | null>[] | null;
+  /**
+   * What each change of the content of a website would do. For a `publish`, it has the differences
+   * and the `sha256` that the real one needs.
+   */
+  readonly content: { readonly [name: string]: ContentValue }[] | null;
   /** The members of the answer that this version does not read, as the server wrote them. */
   readonly other: OtherMembers;
 }
@@ -1043,6 +1156,18 @@ export class Client {
   ): Promise<Download>;
   /** Returns the version of the server and what it can do. */
   info(options?: CallOptions): Promise<ServerInfo>;
+  /**
+   * Reads the content of a website, for example `content("pages", { path: "index" })`. The client
+   * refuses a member that is `null`, `undefined`, blank or an empty list, because without it the
+   * answer would have other documents.
+   *
+   * To change the content, use the operations of {@link ContentChange} in {@link Client.write}.
+   */
+  content<Answer extends object = { readonly [name: string]: ContentValue }>(
+    ask: ContentAsk | (string & {}),
+    members?: { readonly [name: string]: InputValue },
+    options?: CallOptions,
+  ): Promise<ContentResult<Answer>>;
   /**
    * Saves a note in the memory for agents. A topic has one note. With another note there, you get a
    * {@link NoteExistsError}. To replace it, read it with `recall` and give its version as

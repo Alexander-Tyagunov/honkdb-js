@@ -78,6 +78,19 @@ export async function good(): Promise<void> {
   await client.remember("a", "b", { links: [kept.id], vector });
   await client.recall({ vector: new sdk.Vector("m", [1, 2]) });
   same<sdk.Note["links"], (number | bigint)[]>(true);
+  await client.remember("a", "b", { about: "c", record: kept.id, cites: ["c/1"] });
+  const way = await client.recall({ about: "c", record: 1n, ids: [kept.id], steps: true });
+  same<typeof way.steps, sdk.RecallStep[]>(true);
+  same<sdk.RecallStep["from"], number | null>(true);
+  same<sdk.Note["record"], number | bigint | null>(true);
+  const site = await client.content("pages", { path: "index", version: 1n }, { signal });
+  same<(typeof site.answer)[string], sdk.ContentValue>(true);
+  await client.content("find", { ...site.next, words: "a" });
+  await client.content("a_later_question");
+  const drafts = await client.content<{ documents: { path: string }[] }>("documents");
+  same<typeof drafts.answer.documents, { path: string }[]>(true);
+  await client.write([{ op: "publish", documents: [1], expected: null, sha256: "a" }]);
+  same<typeof tried.content, { readonly [name: string]: sdk.ContentValue }[] | null>(true);
   const found = await client.recall({ text: "a", fromOthers: true, limit: 5, maxBytes: 5, signal });
   same<typeof found.notes, sdk.Note[]>(true);
   same<sdk.Note["about"], string | null>(true);
@@ -290,6 +303,14 @@ export async function bad(): Promise<void> {
   await client.write([{ op: "forget", id: 1 }]);
   // @ts-expect-error A filter that got lost is not one that is left out.
   await client.recall({ space: undefined });
+  // @ts-expect-error A record that got lost is a note about all records.
+  await client.remember("a", "b", { about: "c", record: undefined });
+  // @ts-expect-error A member that got lost is not one that is left out.
+  await client.content("pages", { path: undefined });
+  // @ts-expect-error The question is a text.
+  await client.content({ ask: "pages" });
+  // @ts-expect-error The answer can be complete.
+  (await client.content("pages")).next.after;
   // @ts-expect-error A note that lost its space is for everybody.
   await client.remember("a", "b", { space: undefined });
   // @ts-expect-error The same in a write.

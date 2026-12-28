@@ -3,7 +3,7 @@
 import * as decode from "./decode.js";
 import { ConfigError } from "./errors.js";
 import { EXPORT_TIME, decodeExport } from "./export.js";
-import { copyOf, writeCopy, writeJson } from "./json.js";
+import { copyOf, isPlain, writeCopy, writeJson } from "./json.js";
 
 const MAX_FILE = 25 << 20;
 // No server takes more. It can have a smaller limit.
@@ -206,9 +206,13 @@ function hasWrongId(change) {
   return id !== undefined && id !== null && !isId(JSON.isRawJSON(id) ? id.rawJSON : id);
 }
 
+// For these, `expected` is the version that visitors see, or the hash of a type, and not a record.
+const NO_RECORD = ["publish", "go_back", "set_type"];
+
 /** Is there an `expected` without a field? Without the member, a write compares nothing. */
 function hasWrongExpected(change) {
   if (change === null || typeof change !== "object" || !("expected" in change)) return false;
+  if (NO_RECORD.includes(change.op)) return false;
   const { expected } = change;
   if (expected === null || typeof expected !== "object" || Array.isArray(expected)) return true;
   return JSON.isRawJSON(expected) || !Object.keys(expected).length;
@@ -220,8 +224,13 @@ const WRONG_REPLACES =
   "replaces must be the version that recall gave. Read the note again with recall";
 
 // Without one of these, the note is another one: for more readers, or for a longer time.
-const OPTIONS_OF_NOTE = "also about space source pinned until links vector".split(" ");
+const OPTIONS_OF_NOTE =
+  "also about record space source pinned until links cites vector".split(" ");
 const WRONG_LINKS = "links must be a list with the ids of notes";
+const WRONG_CITES = "cites must be a list with the names of records, such as 'orders/17'";
+const WRONG_IDS =
+  "ids must be a list with the id of at least one note. To search in all notes, leave it out";
+const WRONG_RECORD = "record must be the id of a record";
 const WRONG_VECTOR =
   "a vector must have the name of a model, and a list with at least one finite number";
 
@@ -237,13 +246,23 @@ function isLeftOut(value) {
 function problemOfNote(note) {
   const lost = OPTIONS_OF_NOTE.find((name) => name in note && isLeftOut(note[name]));
   if (lost) return `${lost} ${MUST_BE_GIVEN}. For a note without it, leave it out`;
-  if ("links" in note && !(Array.isArray(note.links) && Array.from(note.links).every(isIdOfNote))) {
-    return WRONG_LINKS;
+  if ("record" in note && !isIdOfNote(note.record)) return WRONG_RECORD;
+  if ("links" in note && !isListOf(note.links, isIdOfNote)) return WRONG_LINKS;
+  if ("cites" in note && !isListOf(note.cites, (cited) => !isLeftOut(cited) && isText(cited))) {
+    return WRONG_CITES;
   }
   if ("vector" in note && !isVector(note.vector)) return WRONG_VECTOR;
   return "replaces" in note && !isVersion(note.replaces) ? WRONG_REPLACES : null;
 }
 
+const isText = (value) => typeof value === "string";
+
+/** `Array.from` also looks at the places without a value. */
+function isListOf(value, isValid, least = 0) {
+  return Array.isArray(value) && value.length >= least && Array.from(value).every(isValid);
+}
+
+/** Is this the id of a note or of a record? */
 function isIdOfNote(value) {
   // In a copy, a bigint is already its text.
   const id = JSON.isRawJSON(value) ? value.rawJSON : value;
@@ -309,7 +328,8 @@ function problemOfNames(change) {
 function isLost(name, { op }) {
   if (op === "remember") return name === "replaces" || OPTIONS_OF_NOTE.includes(name);
   if (op === "insert" && name === "ref") return true;
-  return name === "expected" || (op === "forget" && name === "version");
+  if (name === "expected") return !NO_RECORD.includes(op);
+  return op === "forget" && name === "version";
 }
 
 function changesOf(operation, changes) {
@@ -439,11 +459,41 @@ export function recall(filters, names) {
       // Without the filter, the program would get other notes than it wanted.
       refuse("recall", `${name} ${MUST_BE_GIVEN}. To search without it, leave it out`);
     }
+    if (name === "ids" && !isListOf(value, isIdOfNote, 1)) refuse("recall", WRONG_IDS);
+    if (name === "record" && !isIdOfNote(value)) refuse("recall", WRONG_RECORD);
     wanted[{ fromOthers: "from_others", maxBytes: "max_bytes" }[name] ?? name] = value;
   }
   wanted = withVector("recall", wanted);
   const body = writeJson("recall", wanted);
   return request("recall", "POST", "/v1/recall", decode.decodeRecall, { body });
+}
+
+/** Asks about the content of a website. The server knows which members each question has. */
+export function content(ask, members = {}) {
+  if (typeof ask !== "string" || BLANK.test(ask)) {
+    refuse("content", "the first argument must be the question as a text, such as 'pages'");
+  }
+  if (!isPlain(members)) {
+    refuse("content", "the members must be a plain object, such as { path: 'index' }");
+  }
+  if ("ask" in members) refuse("content", "the question is the first argument, and not a member");
+  // `undefined` is a value that got lost, so it gets the error of `null`.
+  const names = Object.keys(members);
+  const wanted = copyOf(
+    "content",
+    Object.fromEntries(names.map((name) => [name, members[name] ?? null])),
+  );
+  for (const value of Object.values(wanted)) {
+    if (isLeftOut(value) || (Array.isArray(value) && !value.length)) {
+      // Without the member, the answer would have more documents than the program wanted.
+      refuse(
+        "content",
+        `a member ${MUST_BE_GIVEN}, and not an empty list. To ask without it, leave it out`,
+      );
+    }
+  }
+  const body = writeCopy("content", { ask, ...wanted });
+  return request("content", "POST", "/v1/content", decode.decodeContent, { body });
 }
 
 /** `hasField` tells if the caller gave a name of the field, also when its value got lost. */
