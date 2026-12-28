@@ -92,6 +92,17 @@ test("a wrong answer about the content", async (t) => {
     text = body;
     await fails(sdk.ProtocolError, () => client.content("pages"));
   }
+  const digits = "9".repeat(1001);
+  for (const number of ["1e999", "-1e999", digits, `-${digits}`]) {
+    text = `{"pages":[{"size":${number}}]}`;
+    const error = await fails(sdk.ProtocolError, () => client.content("pages"));
+    assert.match(error.message, /too large/);
+    text = `${JSON.stringify(SAVED).slice(0, -1)},"content":[{"size":${number}}]}`;
+    const change = { op: "delete_document", document: 1, seen: 1 };
+    await fails(sdk.UnknownOutcomeError, () => client.write([change]));
+  }
+  text = `{"size":${digits.slice(1)}}`;
+  assert.equal((await client.content("pages")).answer.size, BigInt(digits.slice(1)));
   text = '{"pages":[],"pages":[]}';
   await fails(sdk.ProtocolError, () => client.content("pages"), "repeated_name");
   text = '{"next":null,"constructor":1}';
