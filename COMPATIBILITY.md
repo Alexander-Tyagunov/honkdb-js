@@ -1,15 +1,15 @@
 # Compatibility
 
-The client is for version 1 of the HTTP API of HonkDB. The shared cases come from the commit
-`4332b492988cf1ffb2a193590e5095aea196536ab8b3c69ce7508ddfd84cd887`. The tests ran with a server of it on
-Linux, without those that need IPv6. The last complete run was before the rename to HonkDB, on macOS on a Mac with an
-Apple processor, with a server of the commit `ee6c5cc0e9d56a5d81ddc4c42de4628958a6f6ae848610cf1bf7281753acd209`.
+The client is for version 1 of the HTTP API of HonkDB. All tests ran with HonkDB 0.4.0, commit
+`ec893b5a69fcf466d960de53884f1b69bc78a46bb745b020e20ad9dc4eea8e97`, on Linux on x86-64. The shared cases come from the
+commit `4332b492988cf1ffb2a193590e5095aea196536ab8b3c69ce7508ddfd84cd887`. An earlier version also passed on macOS, on a
+Mac with an Apple processor.
 
 | Version | All tests with this code |
 | --- | --- |
-| Node.js 22.24.0 | not run yet |
-| Node.js 24.24.0 | not run yet |
-| Node.js 26.15.1 | not run yet |
+| Node.js 22.24.0 | passed |
+| Node.js 24.24.0 | passed |
+| Node.js 26.15.1 | passed |
 
 ## Not tested
 
