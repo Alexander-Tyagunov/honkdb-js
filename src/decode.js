@@ -29,7 +29,8 @@ const MORE = ["also", "about", "space", "source", "until"];
 const OF_CONTENT = new Set(
   (
     "set_type delete_type add_document move_document delete_document restore_document " +
-    "add_blocks set_block move_block delete_block publish go_back erase_version"
+    "add_blocks set_block move_block delete_block publish go_back erase_version " +
+    "set_settings delete_settings"
   ).split(" "),
 );
 
