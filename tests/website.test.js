@@ -122,6 +122,13 @@ test("no part of the content is in a log", async (t) => {
   assert.ok(!inspect(done, { depth: 9 }).includes(MARKER));
 });
 
+// The hash of a type or of shared settings is not a comparison with a record.
+const SHARED = [
+  { op: "set_settings", name: "spacing", settings: [], expected: null },
+  { op: "delete_settings", name: "spacing", expected: "a hash" },
+  { op: "delete_type", name: "hero", expected: "a hash" },
+];
+
 test("the results of the changes of the content", async (t) => {
   const publish = { op: "publish", documents: [1], expected: null };
   const other = { op: "delete", collection: "a", id: 1 };
@@ -137,6 +144,8 @@ test("the results of the changes of the content", async (t) => {
       [[{ op: "create_content" }], undefined, []],
       // The write can be saved, so a missing member is not an error.
       [[publish], undefined, null],
+      [SHARED, [one, two, one], [one, two, one]],
+      [SHARED, [one], Kind],
       [[publish, publish], [one], Kind],
       [[publish], [one, two], Kind],
       [[publish], [1], Kind],

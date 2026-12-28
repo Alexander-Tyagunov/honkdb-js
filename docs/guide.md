@@ -826,8 +826,8 @@ try {
 
 `write` and `dryRun` take the [operations for the
 content](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/website.md#change-a-draft), together with other
-changes. `content` in the result has one entry for each of them, in their order, for example with the id of a new
-document. This program publishes the first page. It needs the role `admin`:
+changes. `content` in the result has one entry for each operation except `create_content`, in their order, for example
+with the id of a new document. This program publishes the first page. It needs the role `admin`:
 
 ```js
 import { Client, HonkError, UnknownOutcomeError } from "honkdb";
@@ -861,6 +861,12 @@ version 2
   this means: the whole write is saved. Do not send it again.
 - `expected` of `publish` is the version that visitors see, and `null` before the first one. Here `null` is a value, and
   not a comparison that got lost.
+- `expected` of `set_type`, `delete_type`, `set_settings` and `delete_settings` is the `sha256` that you read. For
+  something new, leave it out or give `null`.
+- `remove` of `publish` takes documents off the site and keeps their drafts. **A removed page is not secret**, because
+  an earlier version still has it. `still_in` in the dry run names these versions, but looks only at the last 20. Only
+  `erase_version` removes a version for ever.
+- **Never take the `version` for a question from the address of a visitor.** Else each visitor can read removed pages.
 - `seen` is the `revision` that you read. When somebody changed the same block after it, you get a
   `RecordChangedError`, and nothing is saved.
 

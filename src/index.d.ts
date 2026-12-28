@@ -249,6 +249,8 @@ export interface ContentChange {
     | "create_content"
     | "set_type"
     | "delete_type"
+    | "set_settings"
+    | "delete_settings"
     | "add_document"
     | "move_document"
     | "delete_document"

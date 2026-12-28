@@ -207,7 +207,8 @@ function hasWrongId(change) {
 }
 
 // For these, `expected` is the version that visitors see, or the hash of a type, and not a record.
-const NO_RECORD = ["publish", "go_back", "set_type"];
+const NO_RECORD =
+  "publish go_back set_type delete_type set_settings delete_settings".split(" ");
 
 /** Is there an `expected` without a field? Without the member, a write compares nothing. */
 function hasWrongExpected(change) {
