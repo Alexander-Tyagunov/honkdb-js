@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- The README has the command `npm install honkdb`. The code is the same as in 0.1.0.
+
 ## 0.1.0
 
 - The first version of the client: queries, writes, files, the history and backups, with types for TypeScript.
