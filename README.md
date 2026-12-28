@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/honkdb"><img src="https://img.shields.io/npm/v/honkdb?label=npm&color=2f8f5b" alt="The version on npm"></a>
   <a href="#compatibility"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
   <a href="#compatibility"><img src="https://img.shields.io/badge/Node.js-22.24%2C%2024.24%2C%2026.15.1-9c6b43" alt="Node.js 22.24, 24.24 or 26.15.1, or a later patch"></a>
