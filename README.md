@@ -28,8 +28,12 @@ client refuses to start in a browser.
 
 ## Install
 
-[honkdb.com/sdk/javascript](https://honkdb.com/sdk/javascript) has the command for a release. To use the source code, get it
-beside your project and install the folder:
+```bash
+npm install honkdb
+```
+
+The package is on [npm](https://www.npmjs.com/package/honkdb). To use the source code instead, get it beside your project
+and install the folder:
 
 ```bash
 git clone https://github.com/Alexander-Tyagunov/honkdb-js.git
