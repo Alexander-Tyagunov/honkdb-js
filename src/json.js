@@ -148,19 +148,27 @@ export function plainValue(value) {
   return plain;
 }
 
-const WHOLE = /^-?[0-9]+$/;
+// HonkDB has no longer number, and a very long one needs much time.
+const WHOLE = /^-?[0-9]{1,1000}$/;
 
-/** Is there a whole number that has perhaps lost digits? */
+/** Is there a number that is too large, or a whole one that has perhaps lost digits? */
 function hasLongNumber(value) {
-  if (typeof value === "number") return Number.isInteger(value) && !Number.isSafeInteger(value);
+  if (typeof value === "number") {
+    return !Number.isSafeInteger(value) && (Number.isInteger(value) || !Number.isFinite(value));
+  }
   return value !== null && typeof value === "object" && Object.values(value).some(hasLongNumber);
 }
 
 /** As `plainValue`, for a copy of `readSources`. A long whole number is a `bigint`. */
 function exactValue(value) {
   if (JSON.isRawJSON(value)) {
-    const read = JSON.parse(value.rawJSON);
-    return hasLongNumber(read) && WHOLE.test(value.rawJSON) ? BigInt(value.rawJSON) : read;
+    const text = value.rawJSON;
+    const read = JSON.parse(text);
+    if (!hasLongNumber(read)) return read;
+    if (WHOLE.test(text)) return BigInt(text);
+    if (Number.isFinite(read)) return read;
+    // JavaScript would read 1e999 as `Infinity`.
+    throw new ProtocolError(null, { detail: "the answer has a number that is too large" });
   }
   if (Array.isArray(value)) return value.map(exactValue);
   const plain = Object.create(null);

@@ -2,7 +2,13 @@
 
 import { inspect } from "node:util";
 
-import { HonkError, ProtocolError, ServerMessage, UnknownOutcomeError } from "./errors.js";
+import {
+  HonkError,
+  ProtocolError,
+  ServerMessage,
+  tooLarge,
+  UnknownOutcomeError,
+} from "./errors.js";
 import { plainValue, plainWithNumbers, readJson, readSources } from "./json.js";
 
 const MAX_INT = (1n << 63n) - 1n;
@@ -12,6 +18,7 @@ const DECIMAL = /^-?[0-9]{1,40}(?:\.[0-9]{1,40})?$/;
 // The server cuts long values in its errors, so an error of HonkDB is much shorter. The client
 // reads an error more than one time.
 const MAX_ERROR = 256 << 10;
+const MAX_STEPS = 10_000;
 const STATES = ["before", "after", "record"];
 const HASH = /^[0-9a-f]{64}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -654,12 +661,14 @@ function stepOf(source, at) {
 
 export function decodeRecall(answer) {
   const body = readObject(answer);
+  const steps = listOf(body, "steps", isObject, []);
+  if (steps.length > MAX_STEPS) throw tooLarge("steps", MAX_STEPS);
   const found = {
     notes: listOf(body, "notes", isObject).map(noteOf),
     more: field(body, "more", isCount),
     fromOthers: field(body, "from_others", isCount),
     // The server leaves out an empty list.
-    steps: listOf(body, "steps", isObject, []).map(stepOf),
+    steps: steps.map(stepOf),
     other: others(body, "notes", "more", "from_others", "steps"),
   };
   return hide(found, "notes", "steps", "other");

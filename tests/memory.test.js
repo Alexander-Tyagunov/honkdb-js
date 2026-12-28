@@ -377,6 +377,12 @@ test("the steps of a recall", async (t) => {
     body = { ...FOUND, steps: [start, wrong] };
     await fails(sdk.ProtocolError, () => client.recall({ steps: true }));
   }
+  body = { ...FOUND, steps: Array(10_000).fill(start) };
+  assert.equal((await client.recall({ steps: true })).steps.length, 10_000);
+  body.steps.push(start);
+  const long = () => client.recall({ steps: true });
+  const error = await fails(sdk.ProtocolError, long, "answer_too_large");
+  assert.match(error.message, /too many steps for this client \(limit 10,000\)/);
 });
 
 test("wrong vectors are not sent", async (t) => {
