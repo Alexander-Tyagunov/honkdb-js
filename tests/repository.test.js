@@ -76,6 +76,8 @@ test("no test looks in a request for a text that a random check value can have",
 test("the form of the files", () => {
   for (const path of files) {
     if (path.startsWith(CONTRACT) || basename(path) === "LICENSE") continue;
+    // The banner of the README is a picture and has no lines.
+    if (basename(path) === "banner.webp") continue;
     const limit = path.endsWith(".md") ? 120 : 100;
     const text = textOf(path);
     assert.ok(text.endsWith("\n") && !text.endsWith("\n\n"), path);
