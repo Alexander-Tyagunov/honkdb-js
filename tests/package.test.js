@@ -57,10 +57,12 @@ test("BLD-06: npm packs these files and no other one", async (t) => {
   }
 });
 
-test("BLD-01, 04: no libraries, no scripts, no upload and no file for a browser", () => {
+test("BLD-01, 04: no libraries, no scripts and no file for a browser", () => {
   const settings = JSON.parse(readFileSync(join(PACKAGE, "package.json"), "utf8"));
   for (const name of Object.keys(settings)) assert.doesNotMatch(name, /dependencies|scripts|bin/i);
-  assert.equal(settings.private, true);
+  // npm shows the origin of a package only when this is the repository that builds it.
+  assert.equal(settings.repository.url, "git+https://github.com/Alexander-Tyagunov/honkdb-js.git");
+  assert.deepEqual([settings.name, settings.homepage], ["honkdb", "https://honkdb.com/sdk/javascript"]);
   assert.equal(settings.exports["."].browser, null);
 });
 

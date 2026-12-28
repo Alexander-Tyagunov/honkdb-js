@@ -1,9 +1,12 @@
 {
   "name": "honkdb",
   "version": "0.1.0",
-  "private": true,
   "description": "Client for a HonkDB server, for Node.js, with types for TypeScript",
+  "keywords": ["honkdb", "database", "client", "typescript", "agents"],
+  "homepage": "https://honkdb.com/sdk/javascript",
+  "bugs": "https://github.com/Alexander-Tyagunov/honkdb-js/issues",
   "license": "Apache-2.0",
+  "author": "Alexander Tyagunov",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Alexander-Tyagunov/honkdb-js.git"
