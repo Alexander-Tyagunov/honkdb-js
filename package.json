@@ -1,6 +1,6 @@
 {
   "name": "honkdb",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Client for a HonkDB server, for Node.js, with types for TypeScript",
   "keywords": ["honkdb", "database", "client", "typescript", "agents"],
   "homepage": "https://honkdb.com/sdk/javascript",
