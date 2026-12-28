@@ -77,14 +77,15 @@ test("a number in json comes back as the same number", async (t) => {
 });
 
 test("a deep value comes back in each answer", async (t) => {
-  const client = clientFor(t, await start(t));
+  const server = await start(t);
+  const client = clientFor(t, server);
   // The deepest value that this server saves. Only a fixed text in a rule can be so deep.
   const text = "[".repeat(64) + "]".repeat(64);
   const triggers = [{ name: "deep", rule: `on insert do insert things { n: 1, j: "${text}" }` }];
   const fields = COLLECTION.fields.slice(0, 1);
   const source = { op: "create_collection", collection: "source", fields };
   await client.write([{ op: "keep_history", days: 30 }, source]);
-  await client.write([{ op: "set_triggers", collection: "source", triggers }]);
+  await server.writeSigned([{ op: "set_triggers", collection: "source", triggers }]);
   const added = { op: "insert", collection: "source", record: { n: 1 } };
   const { change } = await client.write([added]);
   const same = (value) => assert.equal(JSON.stringify(value), text);

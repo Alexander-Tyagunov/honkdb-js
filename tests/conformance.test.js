@@ -16,10 +16,11 @@ import { problemOf } from "../src/json.js";
 import { clientFor, realServer } from "./support.js";
 
 const CASES = new URL("../conformance/", import.meta.url);
-const MEMBERS = "name method path token json parts headers raw times answer".split(" ");
+const MEMBERS = "name method path token signed json parts headers raw times answer".split(" ");
 const ANSWER_MEMBERS = "status code json has lacks headers text same_as".split(" ");
 // The client has no operation for these. A new address must be here or in `actionOf`.
-const OTHER_PATHS = ["/v1/none", "/metrics"];
+const PEOPLE_PATHS = ["/v1/join", "/v1/sign", "/v1/renew", "/v1/users"];
+const OTHER_PATHS = ["/v1/none", "/metrics", ...PEOPLE_PATHS];
 // The cases of this file select the key themselves, and a client does not let its caller do that.
 const OTHER_FILES = ["repeat"];
 // Later cases need these changes, which have a key.
@@ -500,15 +501,25 @@ function samePart({ status, body }) {
 /** Starts a server with the data of `setup.json`. Returns a function for its clients. */
 async function start(t, flags, more) {
   const setup = read("setup");
-  const server = await realServer(t, { flags: [...setup.options, ...flags] });
-  await clientFor(t, server).write([...setup.changes, ...more]);
-  assert.equal(setup.tokens.admin, "admin");
-  const tokens = { admin: server.token };
+  const server = await realServer(t, {
+    flags: [...setup.options, ...flags],
+    changes: [...setup.changes, ...more],
+  });
+  // The name of the person is in the notes and in the history.
+  await server.removeUser("admin");
+  const tokens = {};
+  const people = {};
   for (const [name, role] of Object.entries(setup.tokens)) {
-    tokens[name] ??= await server.addToken(name, role);
+    const knowledge = setup.knowledge[name] ?? "none";
+    if (setup.people.includes(name)) {
+      people[name] = await server.addPerson(name, role, knowledge, "--again");
+      tokens[name] = people[name].token;
+    } else {
+      tokens[name] = await server.addUser(name, role, knowledge);
+    }
   }
   const clients = new Map();
-  return (source) => {
+  const clientOf = (source) => {
     const token = tokenOf(source, tokens);
     // Without a repeat, each case is one request.
     if (!clients.has(token)) {
@@ -521,6 +532,8 @@ async function start(t, flags, more) {
     }
     return clients.get(token);
   };
+  const sendSigned = ({ token, path, json }) => people[token].send(path, json);
+  return { clientOf, sendSigned };
 }
 
 function prepare(source, clientOf) {
@@ -564,8 +577,8 @@ async function send(client, { name, path, answer }, action) {
 
 async function check(t, name) {
   const { cases, options = [], other } = read(name);
-  const clientOf = await start(t, options, []);
-  const otherOf = other && (await start(t, options, other));
+  const server = await start(t, options, []);
+  const second = other && (await start(t, options, other));
   const earlier = new Map();
   const counts = {};
   const count = (what) => {
@@ -576,11 +589,20 @@ async function check(t, name) {
     const { answer, times = 1 } = source;
     assert.ok(Object.keys(source).every((member) => MEMBERS.includes(member)), source.name);
     assert.ok(Object.keys(answer).every((member) => ANSWER_MEMBERS.includes(member)), source.name);
+    if (source.signed) {
+      // The client cannot sign, but later cases need the change.
+      const { status, body } = await server.sendSigned(source);
+      await second?.sendSigned(source);
+      const wrong = problems(answer, status, body);
+      if (wrong.length) failures.push(`${source.name}: ${status} ${JSON.stringify(body)}`);
+      count("signed, without the client");
+      continue;
+    }
     // The second server needs the case as it was.
     const copy = structuredClone(source);
     let ready;
     try {
-      ready = prepare(source, clientOf);
+      ready = prepare(source, server.clientOf);
     } catch (error) {
       if (!(error instanceof Left)) throw error;
       count(error.message);
@@ -592,8 +614,8 @@ async function check(t, name) {
     const wrong = got.body ? problems(answer, got.status, got.body) : [];
     const text = withoutId(source, got.body);
     if ((earlier.get(answer.same_as) ?? text) !== text) wrong.push("not the same as earlier");
-    if (otherOf) {
-      const again = await send(otherOf(copy), source, ready.action);
+    if (second) {
+      const again = await send(second.clientOf(copy), source, ready.action);
       if (!isDeepStrictEqual(samePart(again), samePart(got))) {
         wrong.push("hidden data changes the answer");
       }

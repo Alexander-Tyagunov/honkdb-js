@@ -251,7 +251,7 @@ async function shop(t, afterLoss = () => {}) {
     const got = await forward(server, request);
     if (!isWrite(request) || isLost) return got;
     isLost = true;
-    await afterLoss(admin);
+    await afterLoss(admin, server);
     return null;
   };
   const between = await falseServer(t, reply, { hasCheck: false });
@@ -298,19 +298,19 @@ test("a lost answer of a rename", async (t) => {
 });
 
 test("a right that goes away before the repeat", async (t) => {
-  const rolesWith = (...roles) => [{ op: "set_roles", roles }];
-  const less = rolesWith({ name: "own", rule: "read things" });
-  const gone = rolesWith();
-  // Without the role, the token cannot ask about keys. So the client sends nothing again.
-  for (const [name, change, Kind, count] of [
+  const roleWith = (rule) => [{ op: "set_roles", roles: [{ name: "own", rule }] }];
+  const less = (server) => server.writeSigned(roleWith("read things"));
+  const gone = (server) => server.removeUser("own");
+  // Without the user, the client cannot ask about keys. So it sends nothing again.
+  for (const [name, takeAway, Kind, count] of [
     ["write", less, sdk.SavedAnswerUnavailableError, 2],
     ["edit", less, sdk.SavedAnswerUnavailableError, 2],
     ["write", gone, sdk.UnknownOutcomeError, 1],
     ["edit", gone, sdk.UnknownOutcomeError, 1],
   ]) {
-    const { server, admin, between, keyed } = await shop(t, (owner) => owner.write(change));
-    const all = rolesWith({ name: "own", rule: "read things; write things" });
-    await admin.write([INSERT, ...all]);
+    const { server, admin, between, keyed } = await shop(t, (_, real) => takeAway(real));
+    await admin.write([INSERT]);
+    await server.writeSigned(roleWith("read things; write things"));
     const client = keyed(await server.addToken("own", "own"));
     let runs = 0;
     const next = ({ n }) => {

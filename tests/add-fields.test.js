@@ -25,10 +25,8 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 
 /** A server with collections and with a role of the database. */
 async function shop(t) {
-  const server = await realServer(t, { flags: SETUP.options });
-  const client = clientFor(t, server);
-  await client.write(SETUP.changes);
-  return { server, client };
+  const server = await realServer(t, { flags: SETUP.options, changes: SETUP.changes });
+  return { server, client: clientFor(t, server) };
 }
 
 /** A program between the client and the server that loses the first `losses` answers to writes. */
